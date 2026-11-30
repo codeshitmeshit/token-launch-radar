@@ -1,0 +1,7 @@
+out/
+output/
+node_modules/
+.DS_Store
+*.tgz
+*.tar.gz
+.makefun/credentials

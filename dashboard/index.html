@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Launch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#board">Skip to the board</a>
+<header class="top">
+  <div class="brand">
+    <p class="wordmark">Launch Radar</p>
+    <p class="tag">Pre-token protocols, ranked by implied value</p>
+  </div>
+  <p class="meta" id="meta"></p>
+</header>
+<section class="model" aria-label="Implied value model">
+  <p><strong>Implied value</strong> is what a token would be worth if today’s record stayed as it is — not a forecast of whether or when a token is issued. A protocol here <em>records no token</em> in the snapshot; that is not proof it has none.</p>
+  <p>The figure is <span class="mono">TVL × category multiple × size × growth × tenure × breadth</span>. The multiple is the median market-cap/TVL of live-token protocols in the same category, clamped to 0.02–1.00 and shrinked toward a sector prior, and is used only when that category has at least three live comps; otherwise the prior applies. Size is a mild large-cap discount around $100M (elasticity −0.08). Growth is the seven-day TVL change, clamped −50% to +80%, at half-weight. Tenure rises from 0.80 to 1.00 over two years of a recorded listing (unknown age: 365 days). Breadth adds 1.2% per extra chain, capped at ten. No protocol name is special-cased. Live-token protocols are kept off the ranked board and shown as market context only.</p>
+</section>
+<div class="toolbar" id="toolbar"></div>
+<p class="kpis" id="kpis"></p>
+<div class="workspace" id="workspace">
+  <main id="board" tabindex="-1" aria-busy="true"></main>
+  <aside id="detail" hidden></aside>
+</div>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
