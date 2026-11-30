@@ -1,31 +1,91 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Launch Radar — pre-token protocols ranked by implied value</title>
-<link rel="stylesheet" href="app.css">
-</head>
-<body>
-<a class="skip" href="#board">Skip to the board</a>
-<header class="top">
-  <div class="brand">
-    <p class="wordmark">Launch Radar</p>
-    <p class="tag">Pre-token protocols, ranked by implied value</p>
-  </div>
-  <p class="meta" id="meta"></p>
-</header>
-<section class="model" aria-label="Implied value model">
-  <p><strong>Implied value</strong> is what a token would be worth if today’s record stayed as it is — not a forecast of whether or when a token is issued. A protocol here <em>records no token</em> in the snapshot; that is not proof it has none.</p>
-  <p>The figure is <span class="mono">TVL × category multiple × size × growth × tenure × breadth</span>. The multiple is the median market-cap/TVL of live-token protocols in the same category, clamped to 0.02–1.00 and shrinked toward a sector prior, and is used only when that category has at least three live comps; otherwise the prior applies. Size is a mild large-cap discount around $100M (elasticity −0.08). Growth is the seven-day TVL change, clamped −50% to +80%, at half-weight. Tenure rises from 0.80 to 1.00 over two years of a recorded listing (unknown age: 365 days). Breadth adds 1.2% per extra chain, capped at ten. No protocol name is special-cased. Live-token protocols are kept off the ranked board and shown as market context only.</p>
-</section>
-<div class="toolbar" id="toolbar"></div>
-<p class="kpis" id="kpis"></p>
-<div class="workspace" id="workspace">
-  <main id="board" tabindex="-1" aria-busy="true"></main>
-  <aside id="detail" hidden></aside>
-</div>
-<script src="../data.js"></script>
-<script src="app.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Token launch radar</title>
+    <link rel="stylesheet" href="./app.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#board">Skip to board</a>
+    <header class="masthead">
+      <div class="masthead-copy">
+        <p class="eyebrow">Token launch radar</p>
+        <h1>Protocols with no recorded token, ranked by implied value</h1>
+        <p class="lede">
+          Implied value is a modeled claim from the sealed public record: what a token would be worth if today’s
+          snapshot stayed as it is. It is not a forecast of issuance, and a missing token record is not proof that
+          none exists.
+        </p>
+      </div>
+      <dl class="mast-stats" id="mast-stats" aria-live="polite"></dl>
+    </header>
+
+    <section class="toolbar" aria-label="Board filters">
+      <label class="field">
+        <span>Search</span>
+        <input id="q" type="search" placeholder="Name, slug, category, or chain" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>Category</span>
+        <select id="cat">
+          <option value="">All categories</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Chain</span>
+        <select id="chain">
+          <option value="">All chains</option>
+        </select>
+      </label>
+      <label class="field check">
+        <input id="watch" type="checkbox" />
+        <span>Watchlist only</span>
+      </label>
+      <p class="filter-note" id="filter-note" aria-live="polite"></p>
+    </section>
+
+    <main id="board" class="stage">
+      <section class="board-pane" aria-labelledby="board-heading">
+        <div class="pane-head">
+          <h2 id="board-heading">Ranked board</h2>
+          <p class="hint">Click a row for the recipe, live comps, and farm plan. Keys: <kbd>/</kbd> search, <kbd>Esc</kbd> close.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Protocol</th>
+                <th scope="col">Category</th>
+                <th scope="col">TVL</th>
+                <th scope="col">7d</th>
+                <th scope="col">Implied</th>
+                <th scope="col">Watch</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="empty" hidden>No protocols match these filters.</p>
+      </section>
+
+      <aside class="detail-pane" id="detail" aria-labelledby="detail-heading" hidden>
+        <div class="pane-head">
+          <h2 id="detail-heading">Protocol detail</h2>
+          <button type="button" class="close-btn" id="close-detail">Close</button>
+        </div>
+        <div id="detail-body"></div>
+      </aside>
+    </main>
+
+    <footer class="colophon">
+      <p>
+        Model <span id="model-id"></span> · snapshot <span id="as-of"></span> · generated
+        <span id="generated-at"></span>. Static page, no network requests after load.
+      </p>
+    </footer>
+    <script src="../data.js"></script>
+    <script src="./app.js"></script>
+  </body>
 </html>

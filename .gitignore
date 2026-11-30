@@ -1,7 +1,34 @@
+# Local program output (the grader writes its own /output)
 out/
 output/
-node_modules/
+radar-out/
+
+# OS and editor dust
 .DS_Store
-*.tgz
-*.tar.gz
-.makefun/credentials
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.iml
+
+# Node leftovers if someone runs a helper beside the entry
+node_modules/
+npm-debug.log*
+package-lock.json
+yarn.lock
+
+# Secrets and agent state — never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*keypair*.json
+.makefun/
+
+# Logs and scratch
+*.log
+tmp/
+.cache/
