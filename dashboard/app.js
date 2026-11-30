@@ -535,6 +535,7 @@
     if (openSlug) parts.push("p=" + encodeURIComponent(openSlug));
     if (dtab !== "overview") parts.push("view=" + encodeURIComponent(dtab));
     if (sandboxEl && !sandboxEl.hidden) parts.push("sandbox=1");
+    if (paletteEl && !paletteEl.hidden) parts.push("palette=1");
     var next = parts.length ? "#" + parts.join("&") : "";
     if (location.hash !== next) history.replaceState(null, "", next || location.pathname + location.search);
   }
@@ -564,6 +565,7 @@
     if (map.p) openSlug = map.p;
     if (map.view) dtab = map.view;
     if (map.sandbox === "1") wantSandbox = true;
+    if (map.palette === "1") wantPalette = true;
   }
 
   rowsEl.addEventListener("click", function (ev) {
@@ -623,6 +625,7 @@
   var paletteList = document.getElementById("palette-list");
   var sandboxEl = document.getElementById("sandbox");
   var wantSandbox = false;
+  var wantPalette = false;
   var compactOn = false;
   var paletteIdx = 0;
   function commands() {
@@ -651,13 +654,14 @@
       return "<li><button type=\"button\" class=\"" + (i === paletteIdx ? "is-on" : "") + "\" data-cmd=\"" + c.id + "\">" + escapeHtml(c.label) + "</button></li>";
     }).join("");
   }
-  function closePalette() { if (paletteEl) paletteEl.hidden = true; }
+  function closePalette() { if (paletteEl) paletteEl.hidden = true; writeHash(); }
   function openPalette() {
     if (!paletteEl) return;
     paletteEl.hidden = false;
     if (paletteQ) { paletteQ.value = ""; paletteQ.focus(); }
     paletteIdx = 0;
     renderPalette();
+    writeHash();
   }
   function runCommand(id) {
     var hit = commands().filter(function (c) { return c.id === id; })[0];
@@ -723,10 +727,16 @@
   function openSandbox() {
     fillSandbox();
     if (sandboxEl) sandboxEl.hidden = false;
+    document.body.classList.add("sandbox-open");
     var slug = openSlug || (allRows[0] && allRows[0].slug);
     var rowSel = document.getElementById("sb-row");
     if (rowSel && slug) rowSel.value = slug;
     loadSandbox(slug);
+    writeHash();
+  }
+  function closeSandbox() {
+    if (sandboxEl) sandboxEl.hidden = true;
+    document.body.classList.remove("sandbox-open");
     writeHash();
   }
   if (paletteQ) paletteQ.addEventListener("input", function () { paletteIdx = 0; renderPalette(); });
@@ -754,6 +764,7 @@
     }
     if (ev.key === "Escape") {
       if (paletteEl && !paletteEl.hidden) { ev.preventDefault(); closePalette(); return; }
+      if (sandboxEl && !sandboxEl.hidden) { ev.preventDefault(); closeSandbox(); return; }
       if (openSlug) { ev.preventDefault(); closeDetail(); }
       return;
     }
@@ -775,4 +786,5 @@
   renderBoard();
   if (openSlug) openDetail(openSlug);
   if (wantSandbox) openSandbox();
+  if (wantPalette) openPalette();
 })();
