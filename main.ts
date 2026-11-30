@@ -5,13 +5,20 @@
  * with the iv-comps-2 implied-value model in lib/model.ts, and writes a static
  * dashboard plus a make.fun dossier. Node.js standard library only.
  *
- * Usage:
+ * Usage (local):
  *   MAKEFUN_OUTPUT_DIR=out node main.ts --input /path/to/snapshot.json
+ *
+ * The grader invokes `node /bot/main.ts` with no flags, cwd `/`, and
+ * MAKEFUN_INPUT_DIR=/input, MAKEFUN_OUTPUT_DIR=/output, MAKEFUN_BOT_DIR=/bot.
+ * With no --input, the snapshot is $MAKEFUN_INPUT_DIR/snapshot.json, else
+ * /input/snapshot.json. With no --output, the output directory is
+ * $MAKEFUN_OUTPUT_DIR, else /output. Two official runs must write the same
+ * bytes, so the board's generated_at is the snapshot's as_of, not the clock.
  *
  * Exit codes: 0 on a complete write, 1 on a usage, snapshot, or self-check error.
  */
 
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDossier } from "./vendor/makefun-board.ts";
@@ -26,15 +33,18 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEXT_MAX_BYTES = 65_536;
 const DOSSIER_FILE = "dossier.json";
+const DEFAULT_INPUT_DIR = "/input";
+const DEFAULT_OUTPUT_DIR = "/output";
 
 type Cli = {
   input: string | null;
+  output: string | null;
   help: boolean;
   unknown: string[];
 };
 
 function parseArgv(argv: string[]): Cli {
-  const out: Cli = { input: null, help: false, unknown: [] };
+  const out: Cli = { input: null, output: null, help: false, unknown: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
@@ -44,7 +54,7 @@ function parseArgv(argv: string[]): Cli {
     if (arg === "--input" || arg === "-i") {
       const next = argv[i + 1];
       if (!next || next.startsWith("-")) {
-        throw new Error(`${arg} needs a path to the sealed snapshot`);
+        throw new Error(`${arg} needs a path to the sealed snapshot or its directory`);
       }
       out.input = next;
       i++;
@@ -52,6 +62,19 @@ function parseArgv(argv: string[]): Cli {
     }
     if (arg.startsWith("--input=")) {
       out.input = arg.slice("--input=".length);
+      continue;
+    }
+    if (arg === "--output" || arg === "-o") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        throw new Error(`${arg} needs a path to the output directory`);
+      }
+      out.output = next;
+      i++;
+      continue;
+    }
+    if (arg.startsWith("--output=")) {
+      out.output = arg.slice("--output=".length);
       continue;
     }
     out.unknown.push(arg);
@@ -66,22 +89,42 @@ function usage(): string {
     "Score a sealed protocol snapshot and write a static board.",
     "",
     "  MAKEFUN_OUTPUT_DIR=<dir> node main.ts --input <snapshot.json>",
+    "  node main.ts",
+    "    (grader: snapshot at $MAKEFUN_INPUT_DIR/snapshot.json or /input/snapshot.json,",
+    "     output at $MAKEFUN_OUTPUT_DIR or /output)",
     "",
     "Options:",
-    "  --input, -i   Path to the competition snapshot (required)",
-    "  --help,  -h   Show this help",
+    "  --input,  -i   Snapshot file or directory (optional in the grader)",
+    "  --output, -o   Output directory (optional; env or /output)",
+    "  --help,   -h   Show this help",
     "",
     `Model ${MODEL_ID}. Output: board.json, data.js, dashboard/, screenshots/, dossier.json.`,
     "The process refuses to write a dossier if the board fails coverage, rank, farm-step, or recipe checks.",
   ].join("\n");
 }
 
-function outputDirOf(): string {
-  const raw = process.env.MAKEFUN_OUTPUT_DIR;
-  if (typeof raw !== "string" || raw.trim() === "") {
-    throw new Error("MAKEFUN_OUTPUT_DIR must be set to the directory that will hold the board and dossier");
+/** Snapshot path: --input (file or dir), else $MAKEFUN_INPUT_DIR, else /input. */
+function inputFileOf(cliInput: string | null): string {
+  const raw = (cliInput ?? process.env.MAKEFUN_INPUT_DIR ?? DEFAULT_INPUT_DIR).trim();
+  if (raw === "") {
+    throw new Error("the snapshot path is empty: pass --input or set MAKEFUN_INPUT_DIR");
   }
-  return resolve(raw.trim());
+  const resolved = resolve(raw);
+  if (resolved.endsWith(".json")) return resolved;
+  return join(resolved, "snapshot.json");
+}
+
+/** Output dir: --output, else $MAKEFUN_OUTPUT_DIR, else /output. Never rm or chmod this path itself. */
+function outputDirOf(cliOutput: string | null): string {
+  const raw = (cliOutput ?? process.env.MAKEFUN_OUTPUT_DIR ?? DEFAULT_OUTPUT_DIR).trim();
+  if (raw === "") {
+    throw new Error("the output directory is empty: pass --output or set MAKEFUN_OUTPUT_DIR");
+  }
+  return resolve(raw);
+}
+
+function sameOrInside(path: string, root: string): boolean {
+  return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
 }
 
 function log(msg: string): void {
@@ -91,6 +134,16 @@ function log(msg: string): void {
 function fail(msg: string): never {
   process.stderr.write(`[radar] error: ${msg}\n`);
   process.exit(1);
+}
+
+/** Unlink a stale dest, then write a new 0644 file. Avoids copying a 0444 mode from /bot. */
+function writeFresh(path: string, data: string | Uint8Array, encoding: BufferEncoding = "utf8"): void {
+  if (existsSync(path)) unlinkSync(path);
+  if (typeof data === "string") {
+    writeFileSync(path, data, { encoding, mode: 0o644 });
+  } else {
+    writeFileSync(path, data, { mode: 0o644 });
+  }
 }
 
 function readSnapshot(path: string): Snapshot {
@@ -127,29 +180,37 @@ function money(n: number): string {
 }
 
 function writeJson(path: string, value: unknown): void {
-  writeFileSync(path, JSON.stringify(value, null, 2) + "\n", "utf8");
+  writeFresh(path, JSON.stringify(value, null, 2) + "\n");
 }
 
 function writeDataJs(path: string, payload: unknown): void {
-  const body = `window.TOKEN_RADAR = ${JSON.stringify(payload)};\n`;
-  writeFileSync(path, body, "utf8");
+  writeFresh(path, `window.TOKEN_RADAR = ${JSON.stringify(payload)};\n`);
 }
 
-function copyStaticTree(outDir: string): void {
-  const dashboardSrc = join(HERE, "dashboard");
-  const shotsSrc = join(HERE, "screenshots");
-  if (!existsSync(dashboardSrc)) {
-    throw new Error(`dashboard/ is missing next to main.ts at ${dashboardSrc}`);
+/**
+ * Copy regular files from a repo directory into an output subdirectory.
+ * Writes fresh 0644 files instead of cpSync, so a 0444 mode from the
+ * read-only /bot tree is not copied onto /output. Unlinks a stale dest
+ * first (needs write on the directory, not the file). Never rmSync the
+ * output root itself.
+ */
+function copyPlainFiles(from: string, to: string, label: string): number {
+  if (!existsSync(from)) {
+    throw new Error(`${label} is missing next to main.ts at ${from}`);
   }
-  if (!existsSync(shotsSrc)) {
-    throw new Error(`screenshots/ is missing next to main.ts at ${shotsSrc}`);
+  mkdirSync(to, { recursive: true });
+  let n = 0;
+  for (const name of readdirSync(from)) {
+    if (name.startsWith(".")) continue;
+    const src = join(from, name);
+    if (!statSync(src).isFile()) continue;
+    writeFresh(join(to, name), readFileSync(src));
+    n++;
   }
-  const dashboardDst = join(outDir, "dashboard");
-  const shotsDst = join(outDir, "screenshots");
-  rmSync(dashboardDst, { recursive: true, force: true });
-  rmSync(shotsDst, { recursive: true, force: true });
-  cpSync(dashboardSrc, dashboardDst, { recursive: true });
-  cpSync(shotsSrc, shotsDst, { recursive: true });
+  if (n === 0) {
+    throw new Error(`${label} holds no regular files at ${from}`);
+  }
+  return n;
 }
 
 function printTop(rows: { rank: number; name: string; slug: string; implied_value_usd: number; tvl_usd: number }[], n = 8): void {
@@ -183,12 +244,12 @@ function main(): void {
   if (cli.unknown.length) {
     fail(`unknown argument(s): ${cli.unknown.join(", ")}\n\n${usage()}`);
   }
-  if (!cli.input) {
-    fail(`--input is required\n\n${usage()}`);
-  }
 
-  const inputPath = resolve(cli.input);
-  const outDir = outputDirOf();
+  const inputPath = inputFileOf(cli.input);
+  const outDir = outputDirOf(cli.output);
+  if (sameOrInside(outDir, HERE)) {
+    fail(`refusing to write output inside the repo at ${outDir}`);
+  }
   mkdirSync(outDir, { recursive: true });
 
   log(`model ${MODEL_ID}`);
@@ -205,7 +266,9 @@ function main(): void {
     fail(`board failed self-check:\n  - ${problems.join("\n  - ")}`);
   }
 
-  const generatedAt = new Date().toISOString();
+  // Deterministic: official grade runs the program twice and requires identical bytes.
+  const generatedAt = typeof snapshot.as_of === "string" && snapshot.as_of.trim() !== "" ? snapshot.as_of : "snapshot";
+  log(`generated_at ${generatedAt} (snapshot as_of, wall-clock free)`);
   const board = {
     model_id: radar.model_id,
     as_of: radar.as_of,
@@ -226,10 +289,12 @@ function main(): void {
 
   writeJson(join(outDir, "board.json"), board);
   writeDataJs(join(outDir, "data.js"), dataPayload);
-  copyStaticTree(outDir);
+  const dashCount = copyPlainFiles(join(HERE, "dashboard"), join(outDir, "dashboard"), "dashboard/");
+  const shotCount = copyPlainFiles(join(HERE, "screenshots"), join(outDir, "screenshots"), "screenshots/");
+  log(`copied ${dashCount} dashboard files, ${shotCount} screenshots`);
 
   const dossier = buildDossier(outDir, { text_max_bytes: TEXT_MAX_BYTES });
-  writeFileSync(join(outDir, DOSSIER_FILE), dossier);
+  writeFresh(join(outDir, DOSSIER_FILE), dossier);
 
   log(
     `board ${radar.rows.length} rows (${radar.summary.watchlist_on_board} watchlist, ${radar.summary.extended} extended)`,
