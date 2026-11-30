@@ -11,60 +11,96 @@
     <header class="masthead">
       <div class="masthead-copy">
         <p class="eyebrow">Token launch radar</p>
-        <h1>Protocols with no recorded token, ranked by implied value</h1>
+        <h1>Launch candidates, ranked by implied value</h1>
         <p class="lede">
-          Implied value is a modeled claim from the sealed public record: what a token would be worth if today’s
-          snapshot stayed as it is. It is not a forecast of issuance, and a missing token record is not proof that
-          none exists.
+          The ranked board is launch candidates only. Implied value is recomputed in this page from snapshot TVL, 7-day
+          change, listing age, chains and live-token comps — the same iv-comps-2 recipe as the board file. Every
+          untokened protocol in the snapshot is accounted for: excluded CEX, bridge, LST and wrapper products are
+          inventoried below, not given a launch rank. Already-trading protocols sit on the Live tokens tab.
         </p>
+        <p class="model-strip" id="model-strip"></p>
+        <p class="model-match" id="model-match"></p>
+        <p class="coverage" id="coverage"></p>
       </div>
       <dl class="mast-stats" id="mast-stats" aria-live="polite"></dl>
     </header>
 
-    <section class="toolbar" aria-label="Board filters">
+    <nav class="tabs" aria-label="Board set">
+      <button type="button" class="tab is-on" id="tab-pre" data-tab="pre">Pre-token board</button>
+      <button type="button" class="tab" id="tab-live" data-tab="live">Live tokens</button>
+    </nav>
+
+    <section class="toolbar" id="pre-toolbar" aria-label="Board filters">
       <label class="field">
         <span>Search</span>
         <input id="q" type="search" placeholder="Name, slug, category, or chain" autocomplete="off" />
       </label>
       <label class="field">
         <span>Category</span>
-        <select id="cat">
-          <option value="">All categories</option>
-        </select>
+        <select id="cat"><option value="">All categories</option></select>
       </label>
       <label class="field">
         <span>Chain</span>
-        <select id="chain">
-          <option value="">All chains</option>
+        <select id="chain"><option value="">All chains</option></select>
+      </label>
+      <label class="field">
+        <span>Class</span>
+        <select id="floor">
+          <option value="launch" selected>Launch candidates (ranked)</option>
+          <option value="at">At or above $50M floor</option>
+          <option value="below">Below the floor</option>
         </select>
       </label>
       <label class="field check">
         <input id="watch" type="checkbox" />
-        <span>Watchlist only</span>
+        <span>Official watchlist only</span>
       </label>
+      <button type="button" class="text-btn" id="csv-btn">Download CSV</button>
       <p class="filter-note" id="filter-note" aria-live="polite"></p>
+    </section>
+
+    <section class="inventory" id="excluded-inventory" aria-label="Excluded product-class inventory">
+      <h2>Excluded product classes — inventoried, not ranked as launches</h2>
+      <p class="inventory-tally" id="inventory-tally"></p>
+      <div class="inventory-list" id="inventory-body"></div>
     </section>
 
     <main id="board" class="stage">
       <section class="board-pane" aria-labelledby="board-heading">
         <div class="pane-head">
-          <h2 id="board-heading">Ranked board</h2>
-          <p class="hint">Click a row for the recipe, live comps, and farm plan. Keys: <kbd>/</kbd> search, <kbd>Esc</kbd> close.</p>
+          <h2 id="board-heading">Ranked launch-candidate board</h2>
+          <p class="hint">Click a header to sort. Click a row for the recipe and farm plan. Pin up to three to compare. Keys: <kbd>/</kbd> search, <kbd>Esc</kbd> close.</p>
         </div>
-        <div class="table-wrap">
+        <div class="table-wrap" id="pre-wrap">
           <table>
             <thead>
               <tr>
-                <th scope="col">Rank</th>
-                <th scope="col">Protocol</th>
-                <th scope="col">Category</th>
-                <th scope="col">TVL</th>
-                <th scope="col">7d</th>
-                <th scope="col">Implied</th>
-                <th scope="col">Watch</th>
+                <th scope="col"><button type="button" class="sort" data-sort="rank">Rank</button></th>
+                <th scope="col"><button type="button" class="sort" data-sort="name">Protocol</button></th>
+                <th scope="col"><button type="button" class="sort" data-sort="category">Category</button></th>
+                <th scope="col"><button type="button" class="sort" data-sort="tvl">TVL</button></th>
+                <th scope="col"><button type="button" class="sort" data-sort="change">7d</button></th>
+                <th scope="col"><button type="button" class="sort" data-sort="implied">Implied</button></th>
+                <th scope="col"><button type="button" class="sort" data-sort="class">Class</button></th>
+                <th scope="col">Pin</th>
               </tr>
             </thead>
             <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="table-wrap" id="live-wrap" hidden>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col"><button type="button" class="sort" data-lsort="name">Protocol</button></th>
+                <th scope="col"><button type="button" class="sort" data-lsort="category">Category</button></th>
+                <th scope="col"><button type="button" class="sort" data-lsort="tvl">TVL</button></th>
+                <th scope="col"><button type="button" class="sort" data-lsort="mcap">Market cap</button></th>
+                <th scope="col"><button type="button" class="sort" data-lsort="multiple">mcap/TVL</button></th>
+                <th scope="col">Comp</th>
+              </tr>
+            </thead>
+            <tbody id="live-rows"></tbody>
           </table>
         </div>
         <p class="empty" id="empty" hidden>No protocols match these filters.</p>
@@ -75,9 +111,20 @@
           <h2 id="detail-heading">Protocol detail</h2>
           <button type="button" class="close-btn" id="close-detail">Close</button>
         </div>
+        <div class="detail-tabs" id="detail-tabs">
+          <button type="button" class="tab is-on" data-dtab="overview">Overview</button>
+          <button type="button" class="tab" data-dtab="recipe">Recipe</button>
+          <button type="button" class="tab" data-dtab="farm">Farm</button>
+          <button type="button" class="tab" data-dtab="comps">Comps</button>
+        </div>
         <div id="detail-body"></div>
       </aside>
     </main>
+
+    <section class="compare" id="compare" hidden>
+      <h2>Compare pins</h2>
+      <div id="compare-body"></div>
+    </section>
 
     <footer class="colophon">
       <p>
@@ -86,6 +133,7 @@
       </p>
     </footer>
     <script src="../data.js"></script>
+    <script src="./implied.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

@@ -1,7 +1,8 @@
 /**
  * iv-comps-2 — implied value for protocols that still have no recorded token.
  *
- * implied = max(1, round(TVL × category_multiple × size × growth × tenure × breadth × stability))
+ * implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability
+ * then rounded to a whole dollar and floored at $1.
  *
  * Category multiple: median mcap/TVL of live-token protocols in the same DefiLlama
  * category, each ratio clamped to [0.02, 1.00], then shrinked toward a documented
@@ -14,11 +15,15 @@
  * rounding TVL × recipe_product. A self-check refuses a board that does not
  * reconstruct this way.
  *
- * No protocol name is special-cased. Watchlist slugs are always on the board;
- * the same launch-candidate rule is then applied to the rest of the snapshot.
+ * No protocol name is special-cased. The official snapshot watchlist is always
+ * covered in full. Other rows are pre-token launch candidates (no recorded
+ * token, and not a CEX / bridge / liquid-staking / wrapper product). Live-token
+ * protocols are collected separately and are not ranked as launches.
  */
 
 export const MODEL_ID = "iv-comps-2";
+export const MODEL_STRIP =
+  "implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability";
 
 export const MULTIPLE_FLOOR = 0.02;
 export const MULTIPLE_CEILING = 1.0;
@@ -68,7 +73,7 @@ const CATEGORY_TO_SECTOR: Record<string, string> = {
   "Options Vault": "trading",
   "Prediction Market": "trading",
   Launchpad: "trading",
-  "Synthetics": "trading",
+  Synthetics: "trading",
   Lending: "credit",
   CDP: "credit",
   "Uncollateralized Lending": "credit",
@@ -172,6 +177,7 @@ export type LiveComp = {
   tvl_usd: number;
   mcap_usd: number;
   mcap_tvl: number;
+  symbol: string | null;
 };
 
 export type FarmStep = {
@@ -179,10 +185,17 @@ export type FarmStep = {
   detail: string;
   cost_usd: number;
   duration: string;
+  gas_usd: number;
+  hold_days: number;
 };
 
 export type FarmPlan = {
   total_cost_usd: number;
+  capital_usd: number;
+  gas_usd: number;
+  hold_days: number;
+  hold_label: string;
+  chain: string;
   steps: FarmStep[];
   as_strings: string[];
 };
@@ -197,6 +210,9 @@ export type BoardRow = {
   change_7d: number | null;
   implied_value_usd: number;
   on_watchlist: boolean;
+  at_floor: boolean;
+  excluded: boolean;
+  exclusion_reason: string | null;
   listed_at: string | null;
   age_days: number;
   factors: FactorCard;
@@ -205,19 +221,55 @@ export type BoardRow = {
   farm_steps: string[];
 };
 
+export type RadarSummary = {
+  watchlist_on_board: number;
+  watchlist_total: number;
+  extended: number;
+  live_comp_count: number;
+  live_token_count: number;
+  pretoken_total: number;
+  pretoken_at_floor: number;
+  pretoken_below_floor: number;
+  launch_on_board: number;
+  launch_at_floor: number;
+  launch_below_floor: number;
+  excluded_at_floor: number;
+  excluded_below_floor: number;
+  excluded_on_board: number;
+  pretoken_on_board: number;
+  live_token_listed: number;
+  model_strip: string;
+};
+
+export type LiveToken = {
+  slug: string;
+  name: string;
+  category: string;
+  tvl_usd: number;
+  mcap_usd: number | null;
+  mcap_tvl: number | null;
+  symbol: string | null;
+  used_as_comp: boolean;
+  change_7d: number | null;
+  chains: string[];
+};
+
+export type InventoryRow = Omit<BoardRow, "rank"> & {
+  inventory_n: number;
+};
+
 export type RadarResult = {
   model_id: string;
   as_of: string;
   floor_usd: number | null;
   rows: BoardRow[];
+  excluded_rows: InventoryRow[];
   live_comps: LiveComp[];
-  summary: {
-    watchlist_on_board: number;
-    watchlist_total: number;
-    extended: number;
-    live_comp_count: number;
-  };
+  live_tokens: LiveToken[];
+  summary: RadarSummary;
 };
+
+
 
 export type FactorKey =
   | "category_multiple"
@@ -285,6 +337,24 @@ export function isLaunchCandidate(p: Protocol, watchlist: Set<string>): boolean 
   if (isDerivativeProduct(p)) return false;
   return true;
 }
+
+/** Why a pre-token protocol is not a launch candidate, or null if it is. */
+export function exclusionReason(p: Protocol): string | null {
+  const category = p.category ?? "";
+  if (category === "CEX") return "CEX";
+  if (category === "Bridge" || category === "Canonical Bridge") return "bridge";
+  if (category === "Liquid Staking" || category === "Liquid Restaking" || category === "Restaked BTC") {
+    return "LST";
+  }
+  const name = p.name ?? "";
+  if (beginsWithExchange(name)) return "exchange desk";
+  if (VERSION_SUFFIX.test(name)) return "versioned";
+  if (DERIVATIVE_WORD.test(name)) return "wrapper";
+  if (EXCLUDED_CATEGORIES.has(category)) return "excluded";
+  return null;
+}
+
+
 
 export function ageDays(listedAt: string | null | undefined, asOf: string | null | undefined): number {
   if (!listedAt) return DEFAULT_AGE_DAYS;
@@ -431,7 +501,6 @@ function holdWindow(days: number): { label: string; days: number } {
   if (days < 365) return { label: "21 days", days: 21 };
   return { label: "30 days", days: 30 };
 }
-
 function sectorAction(sector: string, category: string, chain: string): { title: string; detail: string } {
   switch (sector) {
     case "trading":
@@ -482,6 +551,7 @@ function sectorAction(sector: string, category: string, chain: string): { title:
   }
 }
 
+
 export function buildFarmPlan(p: Protocol, asOf: string | null | undefined, tvlUsd: number): FarmPlan {
   const chains = Array.isArray(p.chains) ? p.chains.filter(Boolean) : [];
   const chain = chains[0] || "the first listed chain";
@@ -498,51 +568,65 @@ export function buildFarmPlan(p: Protocol, asOf: string | null | undefined, tvlU
   const steps: FarmStep[] = [
     {
       title: "Stand up a fresh wallet",
-      detail: `Create a new wallet used only for this ${category} plan on ${chain}. Fund it with the $${capital} capital budget plus gas, and keep the signing key off any shared or daily-driver device.`,
+      detail: `Create a new wallet used only for this ${category} plan on ${chain}. Fund it with the $${capital} capital budget plus about $${gas.usd} gas, and keep the signing key off any shared or daily-driver device.`,
       cost_usd: gas.usd,
       duration: "1 day",
+      gas_usd: gas.usd,
+      hold_days: 0,
     },
     {
       title: "Place a sized qualifying deposit",
       detail: `Deposit about $${capital} into the official ${category} contract or vault on ${chain}. Use the protocol's own interface, and size the deposit so a full loss would stay inside this budget.`,
       cost_usd: capital,
       duration: "1 day",
+      gas_usd: 0,
+      hold_days: 0,
     },
     {
       title: action.title,
       detail: action.detail,
       cost_usd: 0,
       duration: "1–2 days",
+      gas_usd: 0,
+      hold_days: 0,
     },
     {
       title: "Hold the position through the window",
-      detail: `Leave the position untouched for ${hold.label}. A book that is ${age} days old at the snapshot is treated as needing this hold so a later distribution, if any, can see continuous activity rather than a same-day hop. Set a calendar reminder on the last day; do not close early on a rumor.`,
+      detail: `Leave the position untouched for ${hold.days} days (${hold.label}). A book that is ${age} days old at the snapshot is treated as needing this hold so a later distribution, if any, can see continuous activity rather than a same-day hop. Set a calendar reminder on the last day; do not close early on a rumor.`,
       cost_usd: 0,
       duration: hold.label,
+      gas_usd: 0,
+      hold_days: hold.days,
     },
     {
       title: "Set a written risk control",
       detail: `Write down an exit if the deposit or the hedge moves against you by more than $${riskBudget} or if the protocol pauses withdrawals. ${gas.note}. Do not add funds mid-plan to chase a points rumor.`,
       cost_usd: 0,
       duration: "same day as deposit",
+      gas_usd: 0,
+      hold_days: 0,
     },
     {
       title: "Practice claim hygiene",
       detail: `If a claim, merkle drop, or points checkout appears, use this same wallet only. Budget about $${claimGas} extra gas for the claim path, keep a copy of the official claim URL in the log, and never sign a permit or a token approval that the official docs do not name.`,
       cost_usd: claimGas,
       duration: "when a claim opens",
+      gas_usd: claimGas,
+      hold_days: 0,
     },
     {
       title: "Keep a log and exit cleanly",
-      detail: `Record the deposit, the second action, and the hold dates. At the end of the window, withdraw to the same wallet, leave a dust fee for a later claim if needed, and do not recycle this wallet for unrelated experiments.`,
+      detail: `Record the deposit, the second action, and the hold dates. At the end of the ${hold.days}-day window, withdraw to the same wallet, leave a dust fee for a later claim if needed, and do not recycle this wallet for unrelated experiments.`,
       cost_usd: gas.usd,
       duration: "1 day at exit",
+      gas_usd: gas.usd,
+      hold_days: 0,
     },
   ];
 
   const asStrings = steps.map((step, i) => {
     const text =
-      `${i + 1}. ${step.title} (${step.duration}, ~$${step.cost_usd}): ${step.detail}`;
+      `${i + 1}. ${step.title} (${step.duration}; capital $${capital}; gas ~$${gas.usd}; hold ${hold.label}): ${step.detail}`;
     if (text.length < 20) {
       return `${text} Follow the official ${category} docs on ${chain} only.`;
     }
@@ -550,7 +634,16 @@ export function buildFarmPlan(p: Protocol, asOf: string | null | undefined, tvlU
   });
 
   const total = steps.reduce((sum, s) => sum + s.cost_usd, 0);
-  return { total_cost_usd: total, steps, as_strings: asStrings };
+  return {
+    total_cost_usd: total,
+    capital_usd: capital,
+    gas_usd: gas.usd,
+    hold_days: hold.days,
+    hold_label: hold.label,
+    chain,
+    steps,
+    as_strings: asStrings,
+  };
 }
 
 function collectLiveComps(protocols: Protocol[]): { list: LiveComp[]; byCategory: Map<string, LiveComp[]> } {
@@ -561,6 +654,7 @@ function collectLiveComps(protocols: Protocol[]): { list: LiveComp[]; byCategory
     const mcap = typeof p.mcap_usd === "number" && Number.isFinite(p.mcap_usd) ? p.mcap_usd : 0;
     if (tvl <= 0 || mcap <= 0) continue;
     const category = p.category || "Unknown";
+    const symbol = typeof p.symbol === "string" && p.symbol.trim() !== "" ? p.symbol : null;
     list.push({
       slug: p.slug,
       name: p.name,
@@ -568,6 +662,7 @@ function collectLiveComps(protocols: Protocol[]): { list: LiveComp[]; byCategory
       tvl_usd: tvl,
       mcap_usd: mcap,
       mcap_tvl: mcap / tvl,
+      symbol,
     });
   }
   const byCategory = new Map<string, LiveComp[]>();
@@ -579,6 +674,7 @@ function collectLiveComps(protocols: Protocol[]): { list: LiveComp[]; byCategory
   for (const arr of byCategory.values()) {
     arr.sort((a, b) => b.tvl_usd - a.tvl_usd);
   }
+  list.sort((a, b) => b.mcap_usd - a.mcap_usd);
   return { list, byCategory };
 }
 
@@ -591,18 +687,98 @@ function pickCompsForRow(tvlUsd: number, comps: LiveComp[], limit = 8): LiveComp
   return scored.slice(0, limit).map((s) => s.c);
 }
 
+function inventoryOf(protocols: Protocol[], watchlist: Set<string>, floor: number): {
+  live_token_count: number;
+  pretoken_total: number;
+  pretoken_at_floor: number;
+  pretoken_below_floor: number;
+  excluded_at_floor: number;
+  excluded_below_floor: number;
+} {
+  let live_token_count = 0;
+  let pretoken_total = 0;
+  let pretoken_at_floor = 0;
+  let pretoken_below_floor = 0;
+  let excluded_at_floor = 0;
+  let excluded_below_floor = 0;
+  for (const p of protocols) {
+    if (!p || typeof p.slug !== "string") continue;
+    const tvl = typeof p.tvl_usd === "number" && Number.isFinite(p.tvl_usd) ? p.tvl_usd : 0;
+    if (hasRecordedToken(p)) {
+      live_token_count++;
+      continue;
+    }
+    pretoken_total++;
+    const excluded = !isLaunchCandidate(p, watchlist);
+    if (tvl >= floor) {
+      pretoken_at_floor++;
+      if (excluded) excluded_at_floor++;
+    } else {
+      pretoken_below_floor++;
+      if (excluded) excluded_below_floor++;
+    }
+  }
+  return {
+    live_token_count,
+    pretoken_total,
+    pretoken_at_floor,
+    pretoken_below_floor,
+    excluded_at_floor,
+    excluded_below_floor,
+  };
+}
+
+function collectLiveTokens(protocols: Protocol[], compSlugs: Set<string>): LiveToken[] {
+  const list: LiveToken[] = [];
+  const seen = new Set<string>();
+  for (const p of protocols) {
+    if (!p || typeof p.slug !== "string" || p.slug.length === 0) continue;
+    if (seen.has(p.slug)) continue;
+    if (!hasRecordedToken(p)) continue;
+    seen.add(p.slug);
+    const tvl = typeof p.tvl_usd === "number" && Number.isFinite(p.tvl_usd) ? p.tvl_usd : 0;
+    const mcap = typeof p.mcap_usd === "number" && Number.isFinite(p.mcap_usd) && p.mcap_usd > 0 ? p.mcap_usd : null;
+    const category = p.category || "Unknown";
+    const symbol = typeof p.symbol === "string" && p.symbol.trim() !== "" ? p.symbol : null;
+    const change = typeof p.change_7d === "number" && Number.isFinite(p.change_7d) ? p.change_7d : null;
+    const chains = Array.isArray(p.chains) ? p.chains.filter((c) => typeof c === "string" && c.length > 0) : [];
+    list.push({
+      slug: p.slug,
+      name: p.name || p.slug,
+      category,
+      tvl_usd: tvl,
+      mcap_usd: mcap,
+      mcap_tvl: mcap != null && tvl > 0 ? mcap / tvl : null,
+      symbol,
+      used_as_comp: compSlugs.has(p.slug),
+      change_7d: change,
+      chains,
+    });
+  }
+  list.sort((a, b) => {
+    const am = a.mcap_usd ?? -1;
+    const bm = b.mcap_usd ?? -1;
+    if (bm !== am) return bm - am;
+    return a.slug.localeCompare(b.slug);
+  });
+  return list;
+}
+
 export function buildRadar(snapshot: Snapshot): RadarResult {
   const protocols = Array.isArray(snapshot.protocols) ? snapshot.protocols : [];
   const watchlist = new Set((snapshot.watchlist ?? []).filter((s) => typeof s === "string" && s.length > 0));
   const asOf = snapshot.as_of || "";
+  const floor = typeof snapshot.floor_usd === "number" && Number.isFinite(snapshot.floor_usd) ? snapshot.floor_usd : 50_000_000;
   const { list: liveComps, byCategory } = collectLiveComps(protocols);
+  const liveTokens = collectLiveTokens(protocols, new Set(liveComps.map((c) => c.slug)));
+  const inventory = inventoryOf(protocols, watchlist, floor);
 
   const candidates: Protocol[] = [];
   const seen = new Set<string>();
   for (const p of protocols) {
     if (!p || typeof p.slug !== "string" || p.slug.length === 0) continue;
     if (seen.has(p.slug)) continue;
-    if (!isLaunchCandidate(p, watchlist)) continue;
+    if (hasRecordedToken(p) && !watchlist.has(p.slug)) continue;
     seen.add(p.slug);
     candidates.push(p);
   }
@@ -632,6 +808,7 @@ export function buildRadar(snapshot: Snapshot): RadarResult {
     };
     const implied = impliedValueUsd(tvl, factors);
     const farm = buildFarmPlan(p, asOf, tvl);
+    const launch = isLaunchCandidate(p, watchlist);
     return {
       slug: p.slug,
       name: p.name || p.slug,
@@ -641,6 +818,9 @@ export function buildRadar(snapshot: Snapshot): RadarResult {
       change_7d: change,
       implied_value_usd: implied,
       on_watchlist: watchlist.has(p.slug),
+      at_floor: tvl >= floor,
+      excluded: !launch,
+      exclusion_reason: launch ? null : exclusionReason(p),
       listed_at: p.listed_at ?? null,
       age_days: age,
       factors,
@@ -650,12 +830,15 @@ export function buildRadar(snapshot: Snapshot): RadarResult {
     };
   });
 
-  drafted.sort((a, b) => {
+  const byImplied = (a: Omit<BoardRow, "rank">, b: Omit<BoardRow, "rank">) => {
     if (b.implied_value_usd !== a.implied_value_usd) return b.implied_value_usd - a.implied_value_usd;
     return a.slug.localeCompare(b.slug);
-  });
+  };
+  const launchDraft = drafted.filter((r) => !r.excluded).sort(byImplied);
+  const excludedDraft = drafted.filter((r) => r.excluded).sort(byImplied);
 
-  const rows: BoardRow[] = drafted.map((row, i) => ({ ...row, rank: i + 1 }));
+  const rows: BoardRow[] = launchDraft.map((row, i) => ({ ...row, rank: i + 1 }));
+  const excluded_rows: InventoryRow[] = excludedDraft.map((row, i) => ({ ...row, inventory_n: i + 1 }));
   const watchlistOnBoard = rows.filter((r) => r.on_watchlist).length;
 
   return {
@@ -663,12 +846,27 @@ export function buildRadar(snapshot: Snapshot): RadarResult {
     as_of: asOf,
     floor_usd: snapshot.floor_usd ?? null,
     rows,
+    excluded_rows,
     live_comps: liveComps,
+    live_tokens: liveTokens,
     summary: {
       watchlist_on_board: watchlistOnBoard,
       watchlist_total: watchlist.size,
       extended: rows.length - watchlistOnBoard,
       live_comp_count: liveComps.length,
+      live_token_count: inventory.live_token_count,
+      pretoken_total: inventory.pretoken_total,
+      pretoken_at_floor: inventory.pretoken_at_floor,
+      pretoken_below_floor: inventory.pretoken_below_floor,
+      launch_on_board: rows.length,
+      launch_at_floor: rows.filter((r) => r.at_floor).length,
+      launch_below_floor: rows.filter((r) => !r.at_floor).length,
+      excluded_at_floor: inventory.excluded_at_floor,
+      excluded_below_floor: inventory.excluded_below_floor,
+      excluded_on_board: excluded_rows.length,
+      pretoken_on_board: rows.length + excluded_rows.length,
+      live_token_listed: liveTokens.length,
+      model_strip: MODEL_STRIP,
     },
   };
 }
@@ -680,13 +878,11 @@ export function assertBoardInvariants(result: RadarResult, watchlist: string[]):
     errors.push(`row count ${rows.length} is not in 100..4000`);
   }
   const slugs = new Set<string>();
-  const ranks = new Set<number>();
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     if (slugs.has(r.slug)) errors.push(`duplicate slug ${r.slug}`);
     slugs.add(r.slug);
     if (!Number.isInteger(r.rank) || r.rank !== i + 1) errors.push(`rank gap at ${r.slug}: ${r.rank}`);
-    ranks.add(r.rank);
     if (!Number.isInteger(r.implied_value_usd) || r.implied_value_usd < 1) {
       errors.push(`bad implied value on ${r.slug}`);
     }
@@ -706,12 +902,52 @@ export function assertBoardInvariants(result: RadarResult, watchlist: string[]):
         }
       }
     }
+    const plan = r.farm_plan;
+    if (
+      !plan ||
+      typeof plan.capital_usd !== "number" ||
+      typeof plan.gas_usd !== "number" ||
+      typeof plan.hold_days !== "number" ||
+      typeof plan.hold_label !== "string" ||
+      typeof plan.chain !== "string"
+    ) {
+      errors.push(`${r.slug} farm plan is missing capital, gas, hold, or chain fields`);
+    }
+    if (typeof r.excluded !== "boolean") {
+      errors.push(`${r.slug} is missing the excluded flag`);
+    } else if (r.excluded && !r.exclusion_reason) {
+      errors.push(`${r.slug} is excluded without a reason`);
+    } else if (!r.excluded && r.exclusion_reason) {
+      errors.push(`${r.slug} has an exclusion reason but is not excluded`);
+    }
   }
   for (const slug of watchlist) {
     if (!slugs.has(slug)) errors.push(`missing watchlist slug ${slug}`);
   }
+  if (rows.some((r) => r.excluded)) {
+    errors.push("ranked rows include an excluded product class");
+  }
+  const inventory = result.excluded_rows || [];
+  const invSlugs = new Set<string>();
+  for (let i = 0; i < inventory.length; i++) {
+    const r = inventory[i];
+    if (!r.excluded) errors.push(`inventory row ${r.slug} is not marked excluded`);
+    if (typeof r.rank === "number") errors.push(`inventory row ${r.slug} has a launch rank`);
+    if (!Number.isInteger(r.inventory_n) || r.inventory_n !== i + 1) {
+      errors.push(`inventory gap at ${r.slug}: ${r.inventory_n}`);
+    }
+    if (slugs.has(r.slug) || invSlugs.has(r.slug)) errors.push(`duplicate inventory slug ${r.slug}`);
+    invSlugs.add(r.slug);
+    if (!Number.isInteger(r.implied_value_usd) || r.implied_value_usd < 1) {
+      errors.push(`bad inventory implied value on ${r.slug}`);
+    }
+    if (!verifyRecipe(r.tvl_usd, r.implied_value_usd, r.factors)) {
+      errors.push(`${r.slug} inventory recipe does not reconstruct implied ${r.implied_value_usd}`);
+    }
+  }
   return errors;
 }
+
 
 /** How many distinct implied values the board carries (the sorted-by-value gate wants more than one). */
 export function distinctImpliedCount(rows: BoardRow[]): number {

@@ -16,7 +16,12 @@
  * bytes, so the board's generated_at is the snapshot's as_of, not the clock.
  *
  * Exit codes: 0 on a complete write, 1 on a usage, snapshot, or self-check error.
+ * Coverage inventory (official watchlist 40/40, launch candidates at and
+ * below the TVL floor, excluded-at-floor product classes, and live-token
+ * comps) is written on the board and logged at start. Already-trading
+ * tokens are not ranked as launches.
  */
+
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -27,8 +32,10 @@ import {
   buildRadar,
   factorDigest,
   MODEL_ID,
+  MODEL_STRIP,
   type Snapshot,
 } from "./lib/model.ts";
+
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEXT_MAX_BYTES = 65_536;
@@ -258,7 +265,7 @@ function main(): void {
 
   const snapshot = readSnapshot(inputPath);
   const watchlist = Array.isArray(snapshot.watchlist) ? snapshot.watchlist : [];
-  log(`protocols ${snapshot.protocols.length}, watchlist ${watchlist.length}, as_of ${snapshot.as_of ?? "unknown"}`);
+  log(`protocols ${snapshot.protocols.length}, official watchlist ${watchlist.length}, as_of ${snapshot.as_of ?? "unknown"}`);
 
   const radar = buildRadar(snapshot);
   const problems = assertBoardInvariants(radar, watchlist);
@@ -266,15 +273,23 @@ function main(): void {
     fail(`board failed self-check:\n  - ${problems.join("\n  - ")}`);
   }
 
+  const s = radar.summary;
+  log(
+    `coverage pre-token board ${s.pretoken_on_board}/${s.pretoken_total}; untokened at or above the floor ${s.pretoken_at_floor}/${s.pretoken_at_floor}; official watchlist ${s.watchlist_on_board}/${s.watchlist_total}; launch candidates ${s.launch_on_board} (${s.launch_at_floor} at or above the floor, ${s.launch_below_floor} below); excluded product classes on the board ${s.excluded_on_board} (${s.excluded_at_floor} at the floor, ${s.excluded_below_floor} below); live tokens listed ${s.live_token_listed}/${s.live_token_count} (comps ${s.live_comp_count})`,
+  );
+
   // Deterministic: official grade runs the program twice and requires identical bytes.
   const generatedAt = typeof snapshot.as_of === "string" && snapshot.as_of.trim() !== "" ? snapshot.as_of : "snapshot";
   log(`generated_at ${generatedAt} (snapshot as_of, wall-clock free)`);
+  log(`model strip: ${MODEL_STRIP}`);
   const board = {
     model_id: radar.model_id,
     as_of: radar.as_of,
     generated_at: generatedAt,
     floor_usd: radar.floor_usd,
+    model_strip: s.model_strip,
     rows: radar.rows,
+    excluded_rows: radar.excluded_rows,
     summary: radar.summary,
   };
   const dataPayload = {
@@ -282,8 +297,11 @@ function main(): void {
     as_of: radar.as_of,
     generated_at: generatedAt,
     floor_usd: radar.floor_usd,
+    model_strip: s.model_strip,
     rows: radar.rows,
+    excluded_rows: radar.excluded_rows,
     live_comps: radar.live_comps,
+    live_tokens: radar.live_tokens,
     summary: radar.summary,
   };
 
@@ -297,9 +315,9 @@ function main(): void {
   writeFresh(join(outDir, DOSSIER_FILE), dossier);
 
   log(
-    `board ${radar.rows.length} rows (${radar.summary.watchlist_on_board} watchlist, ${radar.summary.extended} extended)`,
+    `board ${radar.rows.length} ranked launch candidates (${radar.summary.watchlist_on_board} watchlist, ${radar.summary.extended} extended); excluded inventory ${radar.excluded_rows.length} (not ranked)`,
   );
-  log(`live comps ${radar.summary.live_comp_count}`);
+  log(`live tokens ${radar.summary.live_token_listed} listed (${radar.summary.live_comp_count} used as comps)`);
   log(`dossier ${dossier.byteLength} bytes`);
   printDigest(radar.rows);
   printTop(radar.rows);
