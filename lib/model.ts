@@ -193,6 +193,10 @@ export type FarmPlan = {
   total_cost_usd: number;
   capital_usd: number;
   gas_usd: number;
+  gas_setup_usd: number;
+  gas_claim_usd: number;
+  gas_exit_usd: number;
+  gas_total_usd: number;
   hold_days: number;
   hold_label: string;
   chain: string;
@@ -564,11 +568,12 @@ export function buildFarmPlan(p: Protocol, asOf: string | null | undefined, tvlU
   const action = sectorAction(sector, category, chain);
   const riskBudget = Math.max(5, Math.round(capital * 0.1));
   const claimGas = Math.max(1, Math.round(gas.usd / 2));
+  const gasTotal = gas.usd + claimGas + gas.usd;
 
   const steps: FarmStep[] = [
     {
       title: "Stand up a fresh wallet",
-      detail: `Create a new wallet used only for this ${category} plan on ${chain}. Fund it with the $${capital} capital budget plus about $${gas.usd} gas, and keep the signing key off any shared or daily-driver device.`,
+      detail: `Create a new wallet used only for this ${category} plan on ${chain}. Fund it with $${capital} capital plus $${gasTotal} gas in total (this step: setup gas $${gas.usd}; later claim $${claimGas} and exit $${gas.usd}). Keep the signing key off any shared or daily-driver device.`,
       cost_usd: gas.usd,
       duration: "1 day",
       gas_usd: gas.usd,
@@ -616,7 +621,7 @@ export function buildFarmPlan(p: Protocol, asOf: string | null | undefined, tvlU
     },
     {
       title: "Keep a log and exit cleanly",
-      detail: `Record the deposit, the second action, and the hold dates. At the end of the ${hold.days}-day window, withdraw to the same wallet, leave a dust fee for a later claim if needed, and do not recycle this wallet for unrelated experiments.`,
+      detail: `Record the deposit, the second action, and the hold dates. At the end of the ${hold.days}-day window, withdraw to the same wallet (this step: exit gas $${gas.usd}; gas total $${gasTotal}), leave a dust fee for a later claim if needed, and do not recycle this wallet for unrelated experiments.`,
       cost_usd: gas.usd,
       duration: "1 day at exit",
       gas_usd: gas.usd,
@@ -625,8 +630,9 @@ export function buildFarmPlan(p: Protocol, asOf: string | null | undefined, tvlU
   ];
 
   const asStrings = steps.map((step, i) => {
+    const holdBit = step.hold_days ? `; hold ${step.hold_days} days` : "";
     const text =
-      `${i + 1}. ${step.title} (${step.duration}; capital $${capital}; gas ~$${gas.usd}; hold ${hold.label}): ${step.detail}`;
+      `${i + 1}. ${step.title} (${step.duration}; cost $${step.cost_usd}; gas $${step.gas_usd}${holdBit}): ${step.detail}`;
     if (text.length < 20) {
       return `${text} Follow the official ${category} docs on ${chain} only.`;
     }
@@ -638,6 +644,10 @@ export function buildFarmPlan(p: Protocol, asOf: string | null | undefined, tvlU
     total_cost_usd: total,
     capital_usd: capital,
     gas_usd: gas.usd,
+    gas_setup_usd: gas.usd,
+    gas_claim_usd: claimGas,
+    gas_exit_usd: gas.usd,
+    gas_total_usd: gasTotal,
     hold_days: hold.days,
     hold_label: hold.label,
     chain,

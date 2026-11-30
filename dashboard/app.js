@@ -129,17 +129,16 @@
   var cov = document.getElementById("coverage");
   if (cov) {
     cov.textContent =
-      "Complete snapshot accounting: untokened protocols " + (summary.pretoken_on_board || allRows.length + excludedRows.length) + "/" +
+      "Untokened protocols " + (summary.pretoken_on_board || allRows.length + excludedRows.length) + "/" +
       (summary.pretoken_total || allRows.length + excludedRows.length) +
-      " are all listed on this page, including every untokened protocol at or above the $" +
+      " are listed on this page, including every protocol at or above the $" +
       Math.round(floorUsd / 1e6) + "M floor (" + (summary.pretoken_at_floor || 0) + "/" + (summary.pretoken_at_floor || 0) +
-      "). Official sealed watchlist " + (summary.watchlist_on_board || 0) + "/" + (summary.watchlist_total || 0) +
-      ". The ranked radar is " + (summary.launch_on_board || allRows.length) +
-      " launch candidates only. Excluded product-class protocols inventoried, not ranked: " +
+      "). Official watchlist " + (summary.watchlist_on_board || 0) + "/" + (summary.watchlist_total || 0) +
+      ". Ranked radar: " + (summary.launch_on_board || allRows.length) +
+      " launch candidates only. Excluded product classes inventoried, not ranked: " +
       (summary.excluded_on_board || excludedRows.length) +
-      " (CEX, bridge, LST, wrapper, versioned or exchange-desk). Live tokens " +
-      (summary.live_token_listed || liveTokens.length) + "/" + (summary.live_token_count || liveTokens.length) +
-      " are on the Live tokens tab (" + (summary.live_comp_count || liveComps.length) + " used as comps).";
+      ". Live tokens " + (summary.live_token_listed || liveTokens.length) + "/" +
+      (summary.live_token_count || liveTokens.length) + ".";
   }
 
   var stats = document.getElementById("mast-stats");
@@ -391,20 +390,32 @@
     if (!plan || !Array.isArray(plan.steps) || plan.steps.length === 0) {
       return "<p class=\"why\">No farm plan attached.</p>";
     }
+    var steps = plan.steps || [];
+    var gasTotal = plan.gas_total_usd != null ? plan.gas_total_usd : steps.reduce(function (s, st) { return s + (st.gas_usd || 0); }, 0);
+    var stepSum = steps.reduce(function (s, st) { return s + (st.cost_usd || 0); }, 0);
+    var total = plan.total_cost_usd != null ? plan.total_cost_usd : stepSum;
+    var gasBreak = "setup " + money(plan.gas_setup_usd != null ? plan.gas_setup_usd : plan.gas_usd) +
+      " + claim " + money(plan.gas_claim_usd != null ? plan.gas_claim_usd : 0) +
+      " + exit " + money(plan.gas_exit_usd != null ? plan.gas_exit_usd : plan.gas_usd);
     var budget =
       "<div class=\"farm-budget\">" +
       "<div>Capital <strong>" + money(plan.capital_usd) + "</strong></div>" +
-      "<div>Gas <strong>" + money(plan.gas_usd) + "</strong></div>" +
+      "<div>Gas <strong>" + money(gasTotal) + "</strong><span class=\"gas-break\">" + gasBreak + "</span></div>" +
       "<div>Hold <strong>" + escapeHtml(plan.hold_label || (plan.hold_days + " days")) + "</strong></div>" +
-      "<div>Budgeted total <strong>" + money(plan.total_cost_usd) + "</strong></div>" +
+      "<div>Budgeted total <strong>" + money(total) + "</strong></div>" +
       (plan.chain ? "<div>Chain <strong>" + escapeHtml(plan.chain) + "</strong></div>" : "") +
+      "<div class=\"sum-note\">Budgeted total equals the sum of step costs (" +
+        money(plan.capital_usd) + " capital + " + money(gasTotal) + " gas" +
+        (total === stepSum ? ", checks out" : "") + ").</div>" +
       "</div>";
     var items = plan.steps.map(function (step, i) {
       var title = escapeHtml(step.title || "Step " + (i + 1));
       var body = escapeHtml(step.detail || "");
-      var meta = escapeHtml((step.duration || "") + (step.cost_usd != null ? " · ~" + money(step.cost_usd) : "") +
-        (step.gas_usd ? " · gas " + money(step.gas_usd) : "") +
-        (step.hold_days ? " · hold " + step.hold_days + " days" : ""));
+      var meta = (step.duration || "") +
+        " · cost " + money(step.cost_usd || 0) +
+        " · gas " + money(step.gas_usd || 0);
+      if (step.hold_days) meta += " · hold " + step.hold_days + " days";
+      meta = escapeHtml(meta);
       return "<li><div class=\"step-title\">" + (i + 1) + ". " + title + "</div><div class=\"farm-meta\">" + meta +
         "</div><p class=\"why\">" + body + "</p></li>";
     }).join("");
@@ -523,6 +534,7 @@
     if (sortKey !== "rank") parts.push("sort=" + encodeURIComponent(sortKey + ":" + sortDir));
     if (openSlug) parts.push("p=" + encodeURIComponent(openSlug));
     if (dtab !== "overview") parts.push("view=" + encodeURIComponent(dtab));
+    if (sandboxEl && !sandboxEl.hidden) parts.push("sandbox=1");
     var next = parts.length ? "#" + parts.join("&") : "";
     if (location.hash !== next) history.replaceState(null, "", next || location.pathname + location.search);
   }
@@ -551,6 +563,7 @@
     }
     if (map.p) openSlug = map.p;
     if (map.view) dtab = map.view;
+    if (map.sandbox === "1") wantSandbox = true;
   }
 
   rowsEl.addEventListener("click", function (ev) {
@@ -605,15 +618,152 @@
     });
   });
 
+  var paletteEl = document.getElementById("palette");
+  var paletteQ = document.getElementById("palette-q");
+  var paletteList = document.getElementById("palette-list");
+  var sandboxEl = document.getElementById("sandbox");
+  var wantSandbox = false;
+  var compactOn = false;
+  var paletteIdx = 0;
+  function commands() {
+    return [
+      { id: "jump", label: "Jump to rank 1 · Steakhouse Financial", run: function () { tab = "pre"; openDetail("steakhouse-financial"); renderBoard(); } },
+      { id: "watch", label: "Official watchlist only", run: function () { watchEl.checked = true; floorEl.value = "launch"; tab = "pre"; renderBoard(); } },
+      { id: "launch", label: "Launch candidates (ranked)", run: function () { watchEl.checked = false; floorEl.value = "launch"; qEl.value = ""; catEl.value = ""; chainEl.value = ""; tab = "pre"; renderBoard(); } },
+      { id: "live", label: "Live tokens tab", run: function () { tab = "live"; renderBoard(); } },
+      { id: "inv", label: "Excluded inventory", run: function () { tab = "pre"; renderBoard(); var el = document.getElementById("excluded-inventory"); if (el) el.scrollIntoView({ block: "start" }); } },
+      { id: "sand", label: "Implied-value sandbox", run: function () { openSandbox(); } },
+      { id: "pack", label: compactOn ? "Roomy layout" : "Compact layout", run: function () { compactOn = !compactOn; document.body.classList.toggle("is-compact", compactOn); } },
+      { id: "csv", label: "Download CSV", run: function () { downloadCsv(); } },
+      { id: "clear", label: "Clear filters", run: function () { qEl.value = ""; catEl.value = ""; chainEl.value = ""; watchEl.checked = false; floorEl.value = "launch"; tab = "pre"; renderBoard(); } },
+      { id: "close", label: "Close detail", run: function () { closeDetail(); renderBoard(); } }
+    ];
+  }
+  function visCmds() {
+    var q = (paletteQ && paletteQ.value || "").trim().toLowerCase();
+    return commands().filter(function (c) { return !q || c.label.toLowerCase().indexOf(q) !== -1; });
+  }
+  function renderPalette() {
+    if (!paletteList) return;
+    var items = visCmds();
+    if (paletteIdx >= items.length) paletteIdx = Math.max(0, items.length - 1);
+    paletteList.innerHTML = items.map(function (c, i) {
+      return "<li><button type=\"button\" class=\"" + (i === paletteIdx ? "is-on" : "") + "\" data-cmd=\"" + c.id + "\">" + escapeHtml(c.label) + "</button></li>";
+    }).join("");
+  }
+  function closePalette() { if (paletteEl) paletteEl.hidden = true; }
+  function openPalette() {
+    if (!paletteEl) return;
+    paletteEl.hidden = false;
+    if (paletteQ) { paletteQ.value = ""; paletteQ.focus(); }
+    paletteIdx = 0;
+    renderPalette();
+  }
+  function runCommand(id) {
+    var hit = commands().filter(function (c) { return c.id === id; })[0];
+    closePalette();
+    if (hit) hit.run();
+  }
+  function sbListed(age) {
+    var end = DATA.as_of ? Date.parse(DATA.as_of) : Date.now();
+    if (!isFinite(end)) end = Date.now();
+    return new Date(end - Math.max(0, age) * 86400000).toISOString().slice(0, 10);
+  }
+  function fillSandbox() {
+    var catSel = document.getElementById("sb-cat");
+    var rowSel = document.getElementById("sb-row");
+    if (!catSel || catSel.options.length) return;
+    var cats = [];
+    allRows.forEach(function (r) { if (cats.indexOf(r.category) < 0) cats.push(r.category); });
+    cats.sort().forEach(function (c) { var o = document.createElement("option"); o.value = c; o.textContent = c; catSel.appendChild(o); });
+    if (rowSel) allRows.forEach(function (r) { var o = document.createElement("option"); o.value = r.slug; o.textContent = "#" + r.rank + " " + r.name; rowSel.appendChild(o); });
+  }
+  function loadSandbox(slug) {
+    var row = allRows.filter(function (r) { return r.slug === slug; })[0] || allRows[0];
+    if (!row) return;
+    document.getElementById("sb-tvl").value = String(row.tvl_usd);
+    document.getElementById("sb-chg").value = row.change_7d == null ? "" : String(row.change_7d);
+    document.getElementById("sb-age").value = String(row.age_days);
+    document.getElementById("sb-cat").value = row.category;
+    document.getElementById("sb-chains").value = String((row.chains || []).length || 1);
+    var rowSel = document.getElementById("sb-row");
+    if (rowSel) rowSel.value = row.slug;
+    runSandbox();
+  }
+  function runSandbox() {
+    var out = document.getElementById("sb-out");
+    if (!out) return;
+    if (!impliedApi || !impliedApi.impliedOf) { out.textContent = "implied.js is not available."; return; }
+    var tvl = Number(document.getElementById("sb-tvl").value);
+    var chgRaw = document.getElementById("sb-chg").value;
+    var chg = chgRaw === "" ? null : Number(chgRaw);
+    var age = Number(document.getElementById("sb-age").value);
+    var category = document.getElementById("sb-cat").value || "Unknown";
+    var n = Math.max(1, Math.min(20, Number(document.getElementById("sb-chains").value) || 1));
+    var chains = [];
+    for (var i = 0; i < n; i++) chains.push("chain-" + (i + 1));
+    var got = impliedApi.impliedOf({
+      tvl_usd: isFinite(tvl) ? tvl : 0,
+      change_7d: chg != null && isFinite(chg) ? chg : null,
+      listed_at: sbListed(isFinite(age) ? age : 0),
+      category: category,
+      chains: chains
+    }, { live_comps: liveComps, as_of: DATA.as_of });
+    var f = got.factors || {};
+    var src = allRows.filter(function (r) { return r.slug === document.getElementById("sb-row").value; })[0];
+    var same = src && src.category === category && src.tvl_usd === (isFinite(tvl) ? tvl : 0) &&
+      ((src.change_7d == null && (chg == null || !isFinite(chg))) || src.change_7d === chg) &&
+      src.age_days === got.age_days && (src.chains || []).length === n;
+    out.innerHTML = "Implied value <strong>" + money(got.implied_value_usd) + "</strong> · TVL × " +
+      f.recipe_product + " (multiple " + f.category_multiple + " · size " + f.size +
+      " · growth " + f.growth + " · tenure " + f.tenure + " · breadth " + f.breadth +
+      " · stability " + f.stability + ", " + (f.comp_count || 0) + " comps)." +
+      (same && src ? " Matches ranked row #" + src.rank + " " + escapeHtml(src.name) + " (" + money(src.implied_value_usd) + ")." : "");
+  }
+  function openSandbox() {
+    fillSandbox();
+    if (sandboxEl) sandboxEl.hidden = false;
+    var slug = openSlug || (allRows[0] && allRows[0].slug);
+    var rowSel = document.getElementById("sb-row");
+    if (rowSel && slug) rowSel.value = slug;
+    loadSandbox(slug);
+    writeHash();
+  }
+  if (paletteQ) paletteQ.addEventListener("input", function () { paletteIdx = 0; renderPalette(); });
+  if (paletteList) paletteList.addEventListener("click", function (ev) {
+    var btn = ev.target.closest("button[data-cmd]");
+    if (btn) runCommand(btn.getAttribute("data-cmd"));
+  });
+  var palBtn = document.getElementById("palette-btn");
+  var sbBtn = document.getElementById("sandbox-btn");
+  if (palBtn) palBtn.addEventListener("click", openPalette);
+  if (sbBtn) sbBtn.addEventListener("click", openSandbox);
+  ["sb-tvl", "sb-chg", "sb-age", "sb-cat", "sb-chains"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener("input", runSandbox);
+  });
+  var sbRow = document.getElementById("sb-row");
+  if (sbRow) sbRow.addEventListener("change", function () { loadSandbox(sbRow.value); });
   document.addEventListener("keydown", function (ev) {
+    var typing = ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT" || ev.target.tagName === "TEXTAREA");
+    if ((ev.key === "k" || ev.key === "K") && (ev.metaKey || ev.ctrlKey)) {
+      ev.preventDefault();
+      if (paletteEl && !paletteEl.hidden) closePalette();
+      else openPalette();
+      return;
+    }
     if (ev.key === "Escape") {
+      if (paletteEl && !paletteEl.hidden) { ev.preventDefault(); closePalette(); return; }
       if (openSlug) { ev.preventDefault(); closeDetail(); }
       return;
     }
-    if (ev.key === "/" && ev.target !== qEl && ev.target.tagName !== "INPUT" && ev.target.tagName !== "SELECT" && ev.target.tagName !== "TEXTAREA") {
-      ev.preventDefault();
-      qEl.focus();
+    if (paletteEl && !paletteEl.hidden) {
+      var items = visCmds();
+      if (ev.key === "ArrowDown") { ev.preventDefault(); paletteIdx = Math.min(items.length - 1, paletteIdx + 1); renderPalette(); return; }
+      if (ev.key === "ArrowUp") { ev.preventDefault(); paletteIdx = Math.max(0, paletteIdx - 1); renderPalette(); return; }
+      if (ev.key === "Enter") { ev.preventDefault(); if (items[paletteIdx]) runCommand(items[paletteIdx].id); return; }
     }
+    if (ev.key === "/" && !typing) { ev.preventDefault(); qEl.focus(); }
   });
 
   [qEl, catEl, chainEl, floorEl, watchEl].forEach(function (el) {
@@ -624,4 +774,5 @@
   readHash();
   renderBoard();
   if (openSlug) openDetail(openSlug);
+  if (wantSandbox) openSandbox();
 })();

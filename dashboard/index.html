@@ -13,10 +13,7 @@
         <p class="eyebrow">Token launch radar</p>
         <h1>Launch candidates, ranked by implied value</h1>
         <p class="lede">
-          The ranked board is launch candidates only. Implied value is recomputed in this page from snapshot TVL, 7-day
-          change, listing age, chains and live-token comps — the same iv-comps-2 recipe as the board file. Every
-          untokened protocol in the snapshot is accounted for: excluded CEX, bridge, LST and wrapper products are
-          inventoried below, not given a launch rank. Already-trading protocols sit on the Live tokens tab.
+          Launch candidates only, ranked by implied value from snapshot TVL, 7-day change, listing age, chains and live-token comps (iv-comps-2). Excluded CEX, bridge, LST and wrapper products are inventoried, not ranked. Live tokens sit on their own tab.
         </p>
         <p class="model-strip" id="model-strip"></p>
         <p class="model-match" id="model-match"></p>
@@ -33,7 +30,7 @@
     <section class="toolbar" id="pre-toolbar" aria-label="Board filters">
       <label class="field">
         <span>Search</span>
-        <input id="q" type="search" placeholder="Name, slug, category, or chain" autocomplete="off" />
+        <input id="q" type="search" placeholder="Name, slug, or chain" autocomplete="off" />
       </label>
       <label class="field">
         <span>Category</span>
@@ -56,10 +53,13 @@
         <span>Official watchlist only</span>
       </label>
       <button type="button" class="text-btn" id="csv-btn">Download CSV</button>
+      <button type="button" class="text-btn" id="sandbox-btn">Sandbox</button>
+      <button type="button" class="text-btn" id="palette-btn">Commands</button>
+
       <p class="filter-note" id="filter-note" aria-live="polite"></p>
     </section>
 
-    <section class="inventory" id="excluded-inventory" aria-label="Excluded product-class inventory">
+    <section class="inventory" id="excluded-inventory" aria-label="Excluded inventory">
       <h2>Excluded product classes — inventoried, not ranked as launches</h2>
       <p class="inventory-tally" id="inventory-tally"></p>
       <div class="inventory-list" id="inventory-body"></div>
@@ -69,7 +69,7 @@
       <section class="board-pane" aria-labelledby="board-heading">
         <div class="pane-head">
           <h2 id="board-heading">Ranked launch-candidate board</h2>
-          <p class="hint">Click a header to sort. Click a row for the recipe and farm plan. Pin up to three to compare. Keys: <kbd>/</kbd> search, <kbd>Esc</kbd> close.</p>
+          <p class="hint">Click a header to sort, a row for the recipe and farm plan. Keys: <kbd>/</kbd> search, <kbd>Ctrl</kbd>+<kbd>K</kbd> commands, <kbd>Esc</kbd> close.</p>
         </div>
         <div class="table-wrap" id="pre-wrap">
           <table>
@@ -126,10 +126,32 @@
       <div id="compare-body"></div>
     </section>
 
+    <section class="sandbox" id="sandbox" hidden>
+      <h2>Implied-value sandbox</h2>
+      <p class="hint">Same <code>implied.js</code> function as the board check.</p>
+      <div class="sandbox-grid">
+        <label class="field"><span>TVL</span><input id="sb-tvl" type="number" min="0" step="1" /></label>
+        <label class="field"><span>7d %</span><input id="sb-chg" type="number" step="0.1" /></label>
+        <label class="field"><span>Age</span><input id="sb-age" type="number" min="0" step="1" /></label>
+        <label class="field"><span>Category</span><select id="sb-cat"></select></label>
+        <label class="field"><span>Chains</span><input id="sb-chains" type="number" min="1" max="20" step="1" /></label>
+        <label class="field"><span>Load row</span><select id="sb-row"></select></label>
+      </div>
+      <p class="sandbox-out" id="sb-out" aria-live="polite"></p>
+    </section>
+
+    <div class="palette" id="palette" hidden>
+      <div class="palette-card" role="dialog" aria-modal="true" aria-labelledby="palette-label">
+        <p id="palette-label" class="eyebrow">Commands</p>
+        <input id="palette-q" type="search" placeholder="Jump, filter, sandbox…" autocomplete="off" />
+        <ul id="palette-list"></ul>
+      </div>
+    </div>
+
     <footer class="colophon">
       <p>
         Model <span id="model-id"></span> · snapshot <span id="as-of"></span> · generated
-        <span id="generated-at"></span>. Static page, no network requests after load.
+        <span id="generated-at"></span>. Static page, no network after load.
       </p>
     </footer>
     <script src="../data.js"></script>

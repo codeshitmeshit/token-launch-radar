@@ -119,7 +119,7 @@ h1 {
 
 .field input[type="search"],
 .field select {
-  min-width: 14rem;
+  min-width: 12rem;
   padding: 0.45rem 0.55rem;
   border: 1px solid var(--rule);
   background: #fffdf7;
@@ -455,7 +455,6 @@ kbd {
   .compare { margin-left: 1rem; margin-right: 1rem; }
   .coverage-hint { padding-right: 1rem; }
 }
-/* Iter4 density: keep the model and coverage visible, leave more of the board on a 1440×900 frame. */
 .masthead { padding: 1.05rem 2.2rem 0.75rem; gap: 1rem; }
 h1 { margin: 0 0 0.35rem; font-size: clamp(1.45rem, 2.2vw, 1.95rem); }
 .lede { font-size: 0.92rem; line-height: 1.35; }
@@ -525,20 +524,74 @@ h1 { margin: 0 0 0.35rem; font-size: clamp(1.45rem, 2.2vw, 1.95rem); }
 }
 .inventory-item .name { font-weight: 600; }
 .inventory-item .meta { color: var(--ink-soft); margin-left: 0.25rem; }
-/* Iter5b density: coverage and the excluded inventory stay on the 1440×900
-   board frame, with enough room below for Steakhouse Financial at rank 1. */
-.masthead { padding: 0.7rem 2.2rem 0.45rem; gap: 0.75rem; }
-h1 { margin: 0 0 0.2rem; font-size: clamp(1.3rem, 2vw, 1.7rem); }
-.lede { font-size: 0.82rem; line-height: 1.3; }
-.model-strip { margin: 0.25rem 0 0.1rem; font-size: 0.8rem; }
-.coverage { font-size: 0.74rem; line-height: 1.3; margin: 0.15rem 0 0; }
-.toolbar { padding: 0.4rem 2.2rem 0.45rem; }
-.tabs { padding-top: 0.3rem; }
-.board-pane, .detail-pane { padding: 0.45rem 1.2rem 0.8rem; }
-.pane-head { margin-bottom: 0.35rem; }
-.inventory { margin: 0.35rem 2.2rem 0.3rem; padding: 0.28rem 0.65rem 0.32rem; }
-.inventory h2 { font-size: 0.84rem; margin: 0 0 0.1rem; }
-.inventory-tally { margin: 0 0 0.2rem; font-size: 0.74rem; }
-.inventory-list { max-height: 3.15rem; font-size: 0.72rem; }
-.mast-stats div { padding: 0.35rem 0.55rem; }
-.mast-stats dd { font-size: 1.05rem; }
+.masthead { padding: 1rem 2.2rem 0.7rem; gap: 1rem; }
+h1 { margin: 0 0 0.3rem; font-size: clamp(1.45rem, 2.2vw, 1.9rem); }
+.lede { font-size: 0.88rem; line-height: 1.4; }
+.model-strip { margin: 0.4rem 0 0.15rem; font-size: 0.84rem; }
+.coverage { font-size: 0.8rem; line-height: 1.4; margin: 0.25rem 0 0; }
+.toolbar { padding: 0.45rem 2.2rem 0.4rem; gap: 0.5rem 0.7rem; }
+.filter-note { flex-basis: 100%; margin: 0; text-align: right; }
+.tabs { padding-top: 0.4rem; }
+.board-pane, .detail-pane { padding: 0.6rem 1.2rem 1rem; }
+.mast-stats div { padding: 0.45rem 0.65rem; }
+.mast-stats dd { font-size: 1.2rem; }
+.inventory { margin: 0.45rem 2.2rem 0.4rem; padding: 0.35rem 0.75rem 0.4rem; }
+.inventory h2 { font-size: 0.88rem; }
+.inventory-tally { font-size: 0.78rem; }
+.inventory-list { max-height: 3.4rem; font-size: 0.74rem; }
+.farm-budget .gas-break { display: block; font-size: 0.72rem; color: var(--ink-soft); font-weight: 400; }
+.farm-budget .sum-note { grid-column: 1 / -1; font-size: 0.75rem; color: var(--ink-soft); }
+
+.sandbox:not([hidden]){position:fixed;left:0;right:0;bottom:0;z-index:20;margin:0;max-height:12.5rem;overflow:auto;padding:0.45rem 1rem 0.55rem;border:1px solid var(--rule);border-bottom:0;background:var(--paper-2);box-shadow:0 -6px 20px rgba(26,20,12,.14)}
+.sandbox h2 { margin: 0 0 0.15rem; font-size: 0.95rem; }
+.sandbox .hint { margin: 0; font-size: 0.78rem; }
+.sandbox-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:0.35rem 0.6rem;margin:0.3rem 0 }
+.sandbox-out { font-family: var(--sans); font-size: 0.82rem; margin: 0.2rem 0 0; }
+.sandbox-out strong { font-family: var(--mono); }
+
+.palette {
+  position: fixed;
+  inset: 0;
+  background: rgba(26, 20, 12, 0.35);
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh 1rem 1rem;
+}
+.palette[hidden] { display: none; }
+.palette-card {
+  width: min(36rem, 100%);
+  background: #fffdf7;
+  border: 1px solid var(--rule);
+  box-shadow: var(--shadow);
+  padding: 0.7rem 0.8rem 0.5rem;
+}
+.palette-card input[type="search"] {
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--rule);
+  font: 0.95rem var(--sans);
+  background: #fff;
+  color: var(--ink);
+}
+.palette-card ul { list-style: none; margin: 0.4rem 0 0; padding: 0; max-height: 16rem; overflow: auto; }
+.palette-card li button {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 0.4rem 0.45rem;
+  font: 0.88rem var(--sans);
+  color: var(--ink);
+  cursor: pointer;
+}
+.palette-card li button:hover,
+.palette-card li button.is-on { background: var(--paper-2); }
+
+body.is-compact .masthead { padding: 0.55rem 1.6rem 0.35rem; gap: 0.6rem; }
+body.is-compact h1 { font-size: clamp(1.2rem, 1.8vw, 1.5rem); margin: 0 0 0.15rem; }
+body.is-compact .lede { font-size: 0.78rem; line-height: 1.3; }
+body.is-compact .coverage { font-size: 0.72rem; }
+body.is-compact .inventory { margin: 0.25rem 1.6rem; }
+body.is-compact .inventory-list { max-height: 2.4rem; }
