@@ -14,6 +14,7 @@
   var chainEl = document.getElementById("chain");
   var floorEl = document.getElementById("floor");
   var watchEl = document.getElementById("watch");
+  var windowEl = document.getElementById("window");
   var closeBtn = document.getElementById("close-detail");
   var preWrap = document.getElementById("pre-wrap");
   var liveWrap = document.getElementById("live-wrap");
@@ -105,7 +106,7 @@
   var strip = document.getElementById("model-strip");
   if (strip) {
     strip.textContent = DATA.model_strip || summary.model_strip ||
-      "implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability";
+      "implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability × timing";
   }
 
   var matchEl = document.getElementById("model-match");
@@ -193,7 +194,8 @@
       cat: catEl.value,
       chain: chainEl.value,
       floor: floorEl.value,
-      watch: !!watchEl.checked
+      watch: !!watchEl.checked,
+      window: windowEl ? windowEl.value : ""
     };
   }
 
@@ -208,8 +210,9 @@
       var list = Array.isArray(row.chains) ? row.chains : [];
       if (list.indexOf(f.chain) === -1) return false;
     }
+    if (f.window && (row.timing_window || "") !== f.window) return false;
     if (f.q) {
-      var hay = [row.name, row.slug, row.category].concat(row.chains || []).join(" ").toLowerCase();
+      var hay = [row.name, row.slug, row.category, row.timing_window].concat(row.chains || []).join(" ").toLowerCase();
       if (hay.indexOf(f.q) === -1) return false;
     }
     return true;
@@ -232,6 +235,13 @@
       va = a.change_7d; vb = b.change_7d;
     } else if (key === "implied") {
       va = a.implied_value_usd; vb = b.implied_value_usd;
+    } else if (key === "efficiency") {
+      va = a.farm_efficiency; vb = b.farm_efficiency;
+    } else if (key === "window") {
+      var order = { peak: 0, early: 1, seasoned: 2, "long-silent": 3 };
+      va = order[a.timing_window]; vb = order[b.timing_window];
+      if (va == null) va = 9;
+      if (vb == null) vb = 9;
     } else if (key === "mcap") {
       va = a.mcap_usd; vb = b.mcap_usd;
     } else if (key === "multiple") {
@@ -306,6 +316,8 @@
         "<td class=\"num " + chgClass(r.change_7d) + "\"><span class=\"spark\" style=\"width:" + sparkWidth(r.change_7d) + "%;max-width:3.2rem\"></span>" +
         escapeHtml(pct(r.change_7d)) + "</td>" +
         "<td class=\"num\">" + money(r.implied_value_usd) + "</td>" +
+        "<td class=\"num\">" + (typeof r.farm_efficiency === "number" && isFinite(r.farm_efficiency) ? Math.round(r.farm_efficiency).toLocaleString("en-US") : "—") + "</td>" +
+        "<td>" + escapeHtml(r.timing_window || "—") + "</td>" +
         "<td>" + cls + "</td>" +
         "<td><button type=\"button\" class=\"pin-btn" + (pinned ? " is-on" : "") + "\" data-pin=\"" + escapeHtml(r.slug) + "\">" +
         (pinned ? "Pinned" : "Pin") + "</button></td>" +
@@ -322,6 +334,7 @@
     if (f.floor === "below") bits.push("below the floor");
     if (f.cat) bits.push(f.cat);
     if (f.chain) bits.push(f.chain);
+    if (f.window) bits.push(f.window + " window");
     if (f.q) bits.push("“" + f.q + "”");
     if (sortKey !== "rank" || sortDir !== "asc") bits.push("sorted by " + sortKey + " " + sortDir);
     noteEl.textContent = bits.join(" · ");
@@ -381,12 +394,15 @@
       ["Tenure (from listed_at age)", String(f.tenure ?? "—")],
       ["Breadth", String(f.breadth ?? "—")],
       ["Stability", String(f.stability ?? "—")],
+      ["Timing (still-ahead window)", String(f.timing ?? "—")],
+      ["Timing window", String(row.timing_window ?? "—")],
+      ["Implied value per farm dollar", typeof row.farm_efficiency === "number" && isFinite(row.farm_efficiency) ? Math.round(row.farm_efficiency).toLocaleString("en-US") : "—"],
       ["Live comps used", String(f.comp_count ?? "—")],
-      ["Sector prior", String(f.sector_prior ?? "—")]
+      ["Sector prior", String(f.sector_prior ?? "—") + (f.sector ? " (" + f.sector + ")" : "")]
     ];
   }
 
-  function renderFarm(plan) {
+  function renderFarm(plan, efficiency) {
     if (!plan || !Array.isArray(plan.steps) || plan.steps.length === 0) {
       return "<p class=\"why\">No farm plan attached.</p>";
     }
@@ -404,6 +420,7 @@
       "<div>Hold <strong>" + escapeHtml(plan.hold_label || (plan.hold_days + " days")) + "</strong></div>" +
       "<div>Budgeted total <strong>" + money(total) + "</strong></div>" +
       (plan.chain ? "<div>Chain <strong>" + escapeHtml(plan.chain) + "</strong></div>" : "") +
+      (typeof efficiency === "number" && isFinite(efficiency) ? "<div>Implied / budget <strong>" + Math.round(efficiency).toLocaleString("en-US") + "</strong></div>" : "") +
       "<div class=\"sum-note\">Budgeted total equals the sum of step costs (" +
         money(plan.capital_usd) + " capital + " + money(gasTotal) + " gas" +
         (total === stepSum ? ", checks out" : "") + ").</div>" +
@@ -464,7 +481,7 @@
       "<p>Implied value <strong>" + money(row.implied_value_usd) + "</strong> from TVL " + money(row.tvl_usd) +
       " and a 7-day change of " + escapeHtml(pct(row.change_7d)) + ", using " +
       escapeHtml(DATA.model_strip || summary.model_strip || "the published factor recipe") + "." + matchLine + "</p>" +
-      pane("farm", "<h3>Farm plan</h3>" + renderFarm(row.farm_plan || row.farm)) +
+      pane("farm", "<h3>Farm plan</h3>" + renderFarm(row.farm_plan || row.farm, row.farm_efficiency)) +
       pane("recipe", "<h3>Implied-value recipe</h3><ul class=\"recipe\">" + recipe + "</ul>") +
       pane("comps", "<h3>Live-token comps in this category</h3>" + renderComps(row));
     document.querySelectorAll("#detail-tabs .tab").forEach(function (btn) {
@@ -511,10 +528,10 @@
 
   function downloadCsv() {
     var shown = shownRows();
-    var lines = ["rank,slug,name,category,tvl_usd,change_7d,implied_value_usd,on_watchlist,at_floor,excluded,exclusion_reason"];
+    var lines = ["rank,slug,name,category,tvl_usd,change_7d,implied_value_usd,farm_efficiency,timing_window,on_watchlist,at_floor,excluded,exclusion_reason"];
     for (var i = 0; i < shown.length; i++) {
       var r = shown[i];
-      lines.push([r.rank, r.slug, '"' + String(r.name).replace(/"/g, '""') + '"', r.category, r.tvl_usd, r.change_7d, r.implied_value_usd, r.on_watchlist ? 1 : 0, r.at_floor ? 1 : 0, r.excluded ? 1 : 0, r.exclusion_reason || ""].join(","));
+      lines.push([r.rank, r.slug, '"' + String(r.name).replace(/"/g, '""') + '"', r.category, r.tvl_usd, r.change_7d, r.implied_value_usd, r.farm_efficiency, r.timing_window, r.on_watchlist ? 1 : 0, r.at_floor ? 1 : 0, r.excluded ? 1 : 0, r.exclusion_reason || ""].join(","));
     }
     var a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
@@ -531,6 +548,7 @@
     if (f.chain) parts.push("chain=" + encodeURIComponent(f.chain));
     if (f.floor) parts.push("floor=" + encodeURIComponent(f.floor));
     if (f.watch) parts.push("watch=1");
+    if (f.window) parts.push("window=" + encodeURIComponent(f.window));
     if (sortKey !== "rank") parts.push("sort=" + encodeURIComponent(sortKey + ":" + sortDir));
     if (openSlug) parts.push("p=" + encodeURIComponent(openSlug));
     if (dtab !== "overview") parts.push("view=" + encodeURIComponent(dtab));
@@ -557,6 +575,9 @@
     else floorEl.value = "launch";
 
     if (map.watch === "1") watchEl.checked = true;
+    if (windowEl && (map.window === "early" || map.window === "peak" || map.window === "seasoned" || map.window === "long-silent")) {
+      windowEl.value = map.window;
+    }
     if (map.sort && map.sort.indexOf(":") !== -1) {
       var bits = map.sort.split(":");
       sortKey = bits[0];
@@ -602,7 +623,7 @@
         sortDir = sortDir === "asc" ? "desc" : "asc";
       } else {
         sortKey = key;
-        sortDir = (key === "name" || key === "category") ? "asc" : "desc";
+        sortDir = (key === "name" || key === "category" || key === "window") ? "asc" : "desc";
       }
       renderBoard();
     });
@@ -630,15 +651,16 @@
   var paletteIdx = 0;
   function commands() {
     return [
-      { id: "jump", label: "Jump to rank 1 · Steakhouse Financial", run: function () { tab = "pre"; openDetail("steakhouse-financial"); renderBoard(); } },
+      { id: "jump", label: "Jump to rank 1" + (allRows[0] ? " · " + allRows[0].name : ""), run: function () { tab = "pre"; if (allRows[0]) openDetail(allRows[0].slug); renderBoard(); } },
+      { id: "peak", label: "Peak still-ahead window", run: function () { if (windowEl) windowEl.value = "peak"; floorEl.value = "launch"; tab = "pre"; renderBoard(); } },
       { id: "watch", label: "Official watchlist only", run: function () { watchEl.checked = true; floorEl.value = "launch"; tab = "pre"; renderBoard(); } },
-      { id: "launch", label: "Launch candidates (ranked)", run: function () { watchEl.checked = false; floorEl.value = "launch"; qEl.value = ""; catEl.value = ""; chainEl.value = ""; tab = "pre"; renderBoard(); } },
+      { id: "launch", label: "Launch candidates (ranked)", run: function () { watchEl.checked = false; floorEl.value = "launch"; qEl.value = ""; catEl.value = ""; chainEl.value = ""; if (windowEl) windowEl.value = ""; tab = "pre"; renderBoard(); } },
       { id: "live", label: "Live tokens tab", run: function () { tab = "live"; renderBoard(); } },
       { id: "inv", label: "Excluded inventory", run: function () { tab = "pre"; renderBoard(); var el = document.getElementById("excluded-inventory"); if (el) el.scrollIntoView({ block: "start" }); } },
       { id: "sand", label: "Implied-value sandbox", run: function () { openSandbox(); } },
       { id: "pack", label: compactOn ? "Roomy layout" : "Compact layout", run: function () { compactOn = !compactOn; document.body.classList.toggle("is-compact", compactOn); } },
       { id: "csv", label: "Download CSV", run: function () { downloadCsv(); } },
-      { id: "clear", label: "Clear filters", run: function () { qEl.value = ""; catEl.value = ""; chainEl.value = ""; watchEl.checked = false; floorEl.value = "launch"; tab = "pre"; renderBoard(); } },
+      { id: "clear", label: "Clear filters", run: function () { qEl.value = ""; catEl.value = ""; chainEl.value = ""; watchEl.checked = false; floorEl.value = "launch"; if (windowEl) windowEl.value = ""; tab = "pre"; renderBoard(); } },
       { id: "close", label: "Close detail", run: function () { closeDetail(); renderBoard(); } }
     ];
   }
@@ -721,7 +743,7 @@
     out.innerHTML = "Implied value <strong>" + money(got.implied_value_usd) + "</strong> · TVL × " +
       f.recipe_product + " (multiple " + f.category_multiple + " · size " + f.size +
       " · growth " + f.growth + " · tenure " + f.tenure + " · breadth " + f.breadth +
-      " · stability " + f.stability + ", " + (f.comp_count || 0) + " comps)." +
+      " · stability " + f.stability + " · timing " + f.timing + ", " + (f.comp_count || 0) + " comps)." +
       (same && src ? " Matches ranked row #" + src.rank + " " + escapeHtml(src.name) + " (" + money(src.implied_value_usd) + ")." : "");
   }
   function openSandbox() {
@@ -777,7 +799,8 @@
     if (ev.key === "/" && !typing) { ev.preventDefault(); qEl.focus(); }
   });
 
-  [qEl, catEl, chainEl, floorEl, watchEl].forEach(function (el) {
+  [qEl, catEl, chainEl, floorEl, watchEl, windowEl].forEach(function (el) {
+    if (!el) return;
     el.addEventListener("input", renderBoard);
     el.addEventListener("change", renderBoard);
   });

@@ -1,7 +1,7 @@
 /**
- * iv-comps-2 — implied value for protocols that still have no recorded token.
+ * iv-comps-3 — implied value for protocols that still have no recorded token.
  *
- * implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability
+ * implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability × timing
  * then rounded to a whole dollar and floored at $1.
  *
  * Category multiple: median mcap/TVL of live-token protocols in the same DefiLlama
@@ -11,19 +11,27 @@
  *
  * The raw median (before shrinkage) is kept on each row as multiple_raw so the
  * dashboard can show how far the shrink moved the multiple. recipe_product is
- * the product of the six published factors, and implied value is recovered by
+ * the product of the seven published factors, and implied value is recovered by
  * rounding TVL × recipe_product. A self-check refuses a board that does not
  * reconstruct this way.
  *
- * No protocol name is special-cased. The official snapshot watchlist is always
- * covered in full. Other rows are pre-token launch candidates (no recorded
- * token, and not a CEX / bridge / liquid-staking / wrapper product). Live-token
- * protocols are collected separately and are not ranked as launches.
+ * Timing is the seventh factor. Tenure still rewards a longer untokened book as
+ * a more proven franchise. Timing asks a different question from the same age
+ * and the 7-day change: is a token still plausibly ahead? A very new book is
+ * unproven, a book in the usual 9–18 month window is treated as still-ahead,
+ * and a book that has already run several years with no token is discounted
+ * unless recent TVL growth shows it is still active. No protocol name is
+ * special-cased.
+ *
+ * The official snapshot watchlist is always covered in full. Other rows are
+ * pre-token launch candidates (no recorded token, and not a CEX / bridge /
+ * liquid-staking / wrapper product). Live-token protocols are collected
+ * separately and are not ranked as launches.
  */
 
-export const MODEL_ID = "iv-comps-2";
+export const MODEL_ID = "iv-comps-3";
 export const MODEL_STRIP =
-  "implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability";
+  "implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability × timing";
 
 export const MULTIPLE_FLOOR = 0.02;
 export const MULTIPLE_CEILING = 1.0;
@@ -43,6 +51,15 @@ export const BREADTH_PER_CHAIN = 0.012;
 export const BREADTH_CHAIN_CAP = 10;
 export const STABILITY_WEIGHT = 0.15;
 export const STABILITY_FLOOR = 0.85;
+export const TIMING_YOUNG = 0.84;
+export const TIMING_PEAK = 1.08;
+export const TIMING_PEAK_START_DAYS = 270;
+export const TIMING_PEAK_END_DAYS = 540;
+export const TIMING_OLD = 0.76;
+export const TIMING_OLD_DAYS = 1460;
+export const TIMING_ACTIVITY_RELIEF = 0.08;
+export const TIMING_ACTIVITY_FROM_DAYS = 730;
+export const TIMING_ACTIVITY_GROWTH_PCT = 40;
 
 /** Conservative starting multiples by economic sector, not by protocol name. */
 export const SECTOR_PRIORS: Record<string, number> = {
@@ -76,13 +93,18 @@ const CATEGORY_TO_SECTOR: Record<string, string> = {
   Synthetics: "trading",
   Lending: "credit",
   CDP: "credit",
+  "CDP Manager": "credit",
+  "Collateral Markets": "credit",
   "Uncollateralized Lending": "credit",
   "RWA Lending": "credit",
-  "Risk Curators": "credit",
   "Leveraged Farming": "credit",
+  "Dual-Token Stablecoin": "credit",
+  CeDeFi: "credit",
+  "Risk Curators": "allocator",
   Yield: "yield",
   "Yield Aggregator": "yield",
   "Liquidity Manager": "yield",
+  Farm: "yield",
   "Onchain Capital Allocator": "allocator",
   Indexes: "allocator",
   "Treasury Manager": "allocator",
@@ -90,13 +112,20 @@ const CATEGORY_TO_SECTOR: Record<string, string> = {
   "RWA Yield": "rwa",
   "Basis Trading": "basis",
   "Funding Rate": "basis",
+  "Interest Rate Derivatives": "trading",
+  "OTC Marketplace": "trading",
   "Liquid Staking": "staking",
   "Liquid Restaking": "staking",
+  Restaking: "staking",
   "Restaked BTC": "staking",
   "Staking Pool": "staking",
+  "Anchor BTC": "staking",
+  "Decentralized BTC": "staking",
+  "Stablecoin Wrapper": "staking",
   Bridge: "bridge",
   "Canonical Bridge": "bridge",
   "Cross Chain": "bridge",
+  "Cross Chain Bridge": "bridge",
   Infrastructure: "infra",
   "Developer Tools": "infra",
   Oracle: "infra",
@@ -104,6 +133,9 @@ const CATEGORY_TO_SECTOR: Record<string, string> = {
   Privacy: "infra",
   Payments: "infra",
   "Chain Services": "infra",
+  Chain: "infra",
+  "Crypto Card Issuer": "infra",
+  "Governance Incentives": "other",
   Insurance: "insurance",
 };
 
@@ -163,6 +195,7 @@ export type FactorCard = {
   tenure: number;
   breadth: number;
   stability: number;
+  timing: number;
   comp_count: number;
   sector: string;
   sector_prior: number;
@@ -219,6 +252,8 @@ export type BoardRow = {
   exclusion_reason: string | null;
   listed_at: string | null;
   age_days: number;
+  timing_window: TimingWindow;
+  farm_efficiency: number;
   factors: FactorCard;
   comps: LiveComp[];
   farm_plan: FarmPlan;
@@ -281,7 +316,8 @@ export type FactorKey =
   | "growth"
   | "tenure"
   | "breadth"
-  | "stability";
+  | "stability"
+  | "timing";
 
 export const FACTOR_KEYS: FactorKey[] = [
   "category_multiple",
@@ -290,6 +326,7 @@ export const FACTOR_KEYS: FactorKey[] = [
   "tenure",
   "breadth",
   "stability",
+  "timing",
 ];
 
 export function clamp(n: number, lo: number, hi: number): number {
@@ -397,6 +434,52 @@ export function stabilityFactor(change7d: number | null | undefined): number {
   return Math.max(STABILITY_FLOOR, 1 - STABILITY_WEIGHT * abs);
 }
 
+/**
+ * timing — whether a token is still plausibly ahead, from listing age and
+ * 7-day change only. Tenure already rewards a longer book as a more proven
+ * franchise; this factor is the still-ahead adjustment.
+ *
+ *   age 0      → TIMING_YOUNG (0.84), unproven
+ *   age 270–540 → TIMING_PEAK (1.08), the usual points-to-TGE window
+ *   age 1460+  → TIMING_OLD (0.76), long-silent
+ * Between those anchors the factor is linear. After 730 days, positive
+ * 7-day TVL growth (clamped at 40%) can add back up to 0.08, never above
+ * the peak and never below the old floor.
+ */
+export function timingFactor(days: number, change7d: number | null | undefined): number {
+  const age = Math.max(0, days);
+  let base: number;
+  if (age <= TIMING_PEAK_START_DAYS) {
+    const t = TIMING_PEAK_START_DAYS === 0 ? 1 : age / TIMING_PEAK_START_DAYS;
+    base = TIMING_YOUNG + (TIMING_PEAK - TIMING_YOUNG) * t;
+  } else if (age <= TIMING_PEAK_END_DAYS) {
+    base = TIMING_PEAK;
+  } else if (age >= TIMING_OLD_DAYS) {
+    base = TIMING_OLD;
+  } else {
+    const span = TIMING_OLD_DAYS - TIMING_PEAK_END_DAYS;
+    const t = (age - TIMING_PEAK_END_DAYS) / span;
+    base = TIMING_PEAK + (TIMING_OLD - TIMING_PEAK) * t;
+  }
+  if (age >= TIMING_ACTIVITY_FROM_DAYS) {
+    const change = change7d == null || !Number.isFinite(change7d) ? 0 : change7d;
+    const growth = clamp(change, 0, TIMING_ACTIVITY_GROWTH_PCT);
+    const relief = TIMING_ACTIVITY_RELIEF * (growth / TIMING_ACTIVITY_GROWTH_PCT);
+    base = Math.min(TIMING_PEAK, base + relief);
+  }
+  return base;
+}
+
+export type TimingWindow = "early" | "peak" | "seasoned" | "long-silent";
+
+/** Named window used by the dashboard filter; matches the timing anchors. */
+export function timingWindow(days: number): TimingWindow {
+  if (days < TIMING_PEAK_START_DAYS) return "early";
+  if (days <= TIMING_PEAK_END_DAYS) return "peak";
+  if (days < TIMING_ACTIVITY_FROM_DAYS) return "seasoned";
+  return "long-silent";
+}
+
 export function clampMultiple(raw: number): number {
   return clamp(raw, MULTIPLE_FLOOR, MULTIPLE_CEILING);
 }
@@ -423,7 +506,8 @@ export function recipeProduct(
     factors.growth *
     factors.tenure *
     factors.breadth *
-    factors.stability
+    factors.stability *
+    factors.timing
   );
 }
 
@@ -503,7 +587,8 @@ function capitalBudget(tvlUsd: number): number {
 function holdWindow(days: number): { label: string; days: number } {
   if (days < 180) return { label: "14 days", days: 14 };
   if (days < 365) return { label: "21 days", days: 21 };
-  return { label: "30 days", days: 30 };
+  if (days < 730) return { label: "30 days", days: 30 };
+  return { label: "21 days", days: 21 };
 }
 function sectorAction(sector: string, category: string, chain: string): { title: string; detail: string } {
   switch (sector) {
@@ -524,8 +609,8 @@ function sectorAction(sector: string, category: string, chain: string): { title:
       };
     case "allocator":
       return {
-        title: "Take a documented allocator share",
-        detail: `Mint or deposit for a share of the ${category} allocator on ${chain} at the published cap, and keep the receipt in the same wallet for the hold window so the position can be audited later.`,
+        title: "Take a documented allocator or curator share",
+        detail: `Deposit into one official ${category} vault or allocator share on ${chain} at the published cap, keep the receipt in this wallet, and write down the vault or curator name so a later points season can be matched to this position.`,
       };
     case "rwa":
       return {
@@ -625,6 +710,17 @@ export function buildFarmPlan(p: Protocol, asOf: string | null | undefined, tvlU
       cost_usd: gas.usd,
       duration: "1 day at exit",
       gas_usd: gas.usd,
+      hold_days: 0,
+    },
+    {
+      title: "Apply a written stop if no season appears",
+      detail:
+        age >= 730
+          ? `This book is ${age} days into the snapshot with no recorded token. After the ${hold.days}-day hold, stop and withdraw if the protocol has not published a points program, a season, or a claim path. Do not roll the same $${capital} into a second window on a rumor alone.`
+          : `At the end of the ${hold.days}-day hold, review whether the protocol published a points, season, or eligibility rule. If none appeared and the book has been untokened for ${age} days, keep the log and exit rather than increasing the $${capital} budget.`,
+      cost_usd: 0,
+      duration: "1 day after the hold",
+      gas_usd: 0,
       hold_days: 0,
     },
   ];
@@ -807,6 +903,7 @@ export function buildRadar(snapshot: Snapshot): RadarResult {
       tenure: round4(tenureFactor(age)),
       breadth: round4(breadthFactor(chains)),
       stability: round4(stabilityFactor(change)),
+      timing: round4(timingFactor(age, change)),
     };
     const factors: FactorCard = {
       ...rounded,
@@ -833,6 +930,10 @@ export function buildRadar(snapshot: Snapshot): RadarResult {
       exclusion_reason: launch ? null : exclusionReason(p),
       listed_at: p.listed_at ?? null,
       age_days: age,
+      timing_window: timingWindow(age),
+      farm_efficiency: farm.total_cost_usd > 0
+        ? implied / farm.total_cost_usd
+        : implied,
       factors,
       comps: pickCompsForRow(tvl, multi.comps),
       farm_plan: farm,

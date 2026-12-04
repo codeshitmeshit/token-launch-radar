@@ -1,4 +1,4 @@
-/* iv-comps-2 — same formula as lib/model.ts. No network. */
+/* iv-comps-3 — same formula as lib/model.ts. No network. */
 (function (root) {
   "use strict";
 
@@ -20,6 +20,15 @@
   var BREADTH_CHAIN_CAP = 10;
   var STABILITY_WEIGHT = 0.15;
   var STABILITY_FLOOR = 0.85;
+  var TIMING_YOUNG = 0.84;
+  var TIMING_PEAK = 1.08;
+  var TIMING_PEAK_START_DAYS = 270;
+  var TIMING_PEAK_END_DAYS = 540;
+  var TIMING_OLD = 0.76;
+  var TIMING_OLD_DAYS = 1460;
+  var TIMING_ACTIVITY_RELIEF = 0.08;
+  var TIMING_ACTIVITY_FROM_DAYS = 730;
+  var TIMING_ACTIVITY_GROWTH_PCT = 40;
 
   var SECTOR_PRIORS = {
     trading: 0.34, credit: 0.14, yield: 0.18, allocator: 0.08, rwa: 0.25,
@@ -30,16 +39,24 @@
     Dexes: "trading", Dexs: "trading", "DEX Aggregator": "trading", Derivatives: "trading",
     Perpetuals: "trading", Options: "trading", "Options Vault": "trading",
     "Prediction Market": "trading", Launchpad: "trading", Synthetics: "trading",
-    Lending: "credit", CDP: "credit", "Uncollateralized Lending": "credit",
-    "RWA Lending": "credit", "Risk Curators": "credit", "Leveraged Farming": "credit",
-    Yield: "yield", "Yield Aggregator": "yield", "Liquidity Manager": "yield",
+    Lending: "credit", CDP: "credit", "CDP Manager": "credit",
+    "Collateral Markets": "credit", "Uncollateralized Lending": "credit",
+    "RWA Lending": "credit", "Leveraged Farming": "credit",
+    "Dual-Token Stablecoin": "credit", CeDeFi: "credit",
+    "Risk Curators": "allocator",
+    Yield: "yield", "Yield Aggregator": "yield", "Liquidity Manager": "yield", Farm: "yield",
     "Onchain Capital Allocator": "allocator", Indexes: "allocator", "Treasury Manager": "allocator",
     RWA: "rwa", "RWA Yield": "rwa", "Basis Trading": "basis", "Funding Rate": "basis",
-    "Liquid Staking": "staking", "Liquid Restaking": "staking", "Restaked BTC": "staking",
-    "Staking Pool": "staking", Bridge: "bridge", "Canonical Bridge": "bridge",
-    "Cross Chain": "bridge", Infrastructure: "infra", "Developer Tools": "infra",
+    "Interest Rate Derivatives": "trading", "OTC Marketplace": "trading",
+    "Liquid Staking": "staking", "Liquid Restaking": "staking", Restaking: "staking",
+    "Restaked BTC": "staking", "Staking Pool": "staking", "Anchor BTC": "staking",
+    "Decentralized BTC": "staking", "Stablecoin Wrapper": "staking",
+    Bridge: "bridge", "Canonical Bridge": "bridge",
+    "Cross Chain": "bridge", "Cross Chain Bridge": "bridge",
+    Infrastructure: "infra", "Developer Tools": "infra",
     Oracle: "infra", Oracles: "infra", Privacy: "infra", Payments: "infra",
-    "Chain Services": "infra", Insurance: "insurance"
+    "Chain Services": "infra", Chain: "infra", "Crypto Card Issuer": "infra",
+    "Governance Incentives": "other", Insurance: "insurance"
   };
 
   function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
@@ -85,6 +102,34 @@
     var abs = Math.min(Math.abs(change) / 100, 1);
     return Math.max(STABILITY_FLOOR, 1 - STABILITY_WEIGHT * abs);
   }
+  function timingFactor(days, change7d) {
+    var age = Math.max(0, days);
+    var base;
+    if (age <= TIMING_PEAK_START_DAYS) {
+      var tYoung = age / TIMING_PEAK_START_DAYS;
+      base = TIMING_YOUNG + (TIMING_PEAK - TIMING_YOUNG) * tYoung;
+    } else if (age <= TIMING_PEAK_END_DAYS) {
+      base = TIMING_PEAK;
+    } else if (age >= TIMING_OLD_DAYS) {
+      base = TIMING_OLD;
+    } else {
+      var tOld = (age - TIMING_PEAK_END_DAYS) / (TIMING_OLD_DAYS - TIMING_PEAK_END_DAYS);
+      base = TIMING_PEAK + (TIMING_OLD - TIMING_PEAK) * tOld;
+    }
+    if (age >= TIMING_ACTIVITY_FROM_DAYS) {
+      var change = change7d == null || !isFinite(change7d) ? 0 : change7d;
+      var growth = clamp(change, 0, TIMING_ACTIVITY_GROWTH_PCT);
+      var relief = TIMING_ACTIVITY_RELIEF * (growth / TIMING_ACTIVITY_GROWTH_PCT);
+      base = Math.min(TIMING_PEAK, base + relief);
+    }
+    return base;
+  }
+  function timingWindow(days) {
+    if (days < TIMING_PEAK_START_DAYS) return "early";
+    if (days <= TIMING_PEAK_END_DAYS) return "peak";
+    if (days < TIMING_ACTIVITY_FROM_DAYS) return "seasoned";
+    return "long-silent";
+  }
   function clampMultiple(raw) { return clamp(raw, MULTIPLE_FLOOR, MULTIPLE_CEILING); }
 
   function median(values) {
@@ -126,7 +171,7 @@
   }
 
   function recipeProduct(factors) {
-    return factors.category_multiple * factors.size * factors.growth * factors.tenure * factors.breadth * factors.stability;
+    return factors.category_multiple * factors.size * factors.growth * factors.tenure * factors.breadth * factors.stability * factors.timing;
   }
 
   function impliedValueUsd(tvlUsd, factors) {
@@ -149,7 +194,8 @@
       growth: round4(growthFactor(change)),
       tenure: round4(tenureFactor(age)),
       breadth: round4(breadthFactor(chains)),
-      stability: round4(stabilityFactor(change))
+      stability: round4(stabilityFactor(change)),
+      timing: round4(timingFactor(age, change))
     };
     var recipe = round4(recipeProduct(rounded));
     var implied = impliedValueUsd(tvl, rounded);
@@ -163,6 +209,7 @@
         tenure: rounded.tenure,
         breadth: rounded.breadth,
         stability: rounded.stability,
+        timing: rounded.timing,
         comp_count: multi.comps.length,
         sector: multi.sector,
         sector_prior: multi.prior,
@@ -193,7 +240,8 @@
   var api = {
     impliedOf: impliedOf,
     checkBoard: checkBoard,
-    MODEL_STRIP: "implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability"
+    MODEL_STRIP: "implied ≈ TVL × category_multiple × size × growth × tenure × breadth × stability × timing",
+    timingWindow: timingWindow
   };
   root.RadarImplied = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

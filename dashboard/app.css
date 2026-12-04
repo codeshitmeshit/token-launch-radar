@@ -121,7 +121,7 @@ h1 {
 
 .field input[type="search"],
 .field select {
-  min-width: 12rem;
+  min-width: 9.5rem;
   padding: 0.45rem 0.55rem;
   border: 1px solid var(--rule);
   background: #fffdf7;
@@ -151,6 +151,14 @@ h1 {
   grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.85fr);
   gap: 0;
   min-height: 62vh;
+}
+
+.stage:has(.detail-pane[hidden]) {
+  grid-template-columns: 1fr;
+}
+
+.stage:has(.detail-pane[hidden]) .board-pane {
+  border-right: 0;
 }
 
 .board-pane, .detail-pane {
@@ -485,6 +493,7 @@ kbd {
 .pill.excluded { background: #f4e0d8; color: #7a2e16; border: 1px solid #d4a190; }
 .pill.floor { background: #efe6cc; color: #6d4308; border: 1px solid var(--rule); }
 .pill.below { background: transparent; color: var(--ink-soft); border: 1px dashed var(--rule); }
+.pill.window { background: #e4eaf4; color: #1e3a68; border: 1px solid #9aaccc; }
 
 .class-cell { display: flex; flex-wrap: wrap; gap: 0.2rem; }
 .class-cell .pill { font-size: 0.68rem; padding: 0.05rem 0.35rem; }
@@ -527,6 +536,7 @@ kbd {
 .sandbox-out{font-family:var(--sans);font-size:0.76rem;margin:0}
 .sandbox-out strong{font-family:var(--mono)}
 body.sandbox-open .inventory-list{max-height:2.2rem}
+body.sandbox-open #excluded-inventory{display:none}
 body.sandbox-open .stage{padding-bottom:7.8rem}
 
 .palette {

@@ -14,25 +14,26 @@ The sealed snapshot is the only input. The board always includes every slug on t
 
 That extension is the point of the radar. The watchlist is the floor, never the ceiling. Protocols that already have a live token stay off the ranked board and appear only as market comparables.
 
-## Implied-value model (`iv-comps-2`)
+## Implied-value model (`iv-comps-3`)
 
 ```
-implied = max(1, round(TVL × category_multiple × size × growth × tenure × breadth × stability))
+implied = max(1, round(TVL × category_multiple × size × growth × tenure × breadth × stability × timing))
 ```
 
 - **Category multiple.** Median market-cap / TVL of live-token protocols in the same DefiLlama category. Each ratio is clamped to `[0.02, 1.00]`, then shrinked toward a documented sector prior: `(n × median + k × prior) / (n + k)` with `k = 10`. The category median is used only when that category has at least three live comps; otherwise the prior is used alone. No protocol name is special-cased.
-- **Sector priors.** Trading 0.34, credit 0.14, yield 0.18, allocator 0.08 (fee-on-AUM books rarely price one-for-one with deposits), RWA 0.25, basis 0.40, staking 0.05, bridge 0.25, infra 0.22, insurance 0.15, other 0.21. Priors are conservative starting points, informed by typical fee capture and, where the sample is thick, the snapshot’s own medians.
+- **Sector priors.** Trading 0.34, credit 0.14, yield 0.18, allocator 0.08 (fee-on-AUM books rarely price one-for-one with deposits), RWA 0.25, basis 0.40, staking 0.05, bridge 0.25, infra 0.22, insurance 0.15, other 0.21. Priors are conservative starting points, informed by typical fee capture and, where the sample is thick, the snapshot’s own medians. Risk curators are mapped to the allocator prior, not to credit, because they manage other people's deposits. Previously unmapped categories such as Chain, Restaking, Collateral Markets, and Stablecoin Wrapper now have an explicit sector instead of falling through to "other".
 - **Size.** `(clamp(TVL, $5M, $50B) / $100M) ^ -0.08`: a mild large-cap discount and small-cap premium, so implied value is not strictly linear in TVL.
 - **Growth.** Seven-day TVL change, missing treated as 0, clamped to −50%…+80%, then `1 + change × 0.45 / 100`.
-- **Tenure.** How long the protocol has run with no token recorded. An unknown listing date is treated as 365 days. The multiplier rises from 0.80 to 1.00 over 730 days.
+- **Tenure.** How long the protocol has run with no token recorded. An unknown listing date is treated as 365 days. The multiplier rises from 0.80 to 1.00 over 730 days. This is the franchise-proof factor: a longer book is treated as more proven, all else equal.
 - **Breadth.** `1 + 0.012 × min(extra chains, 10)`.
 - **Stability.** `1 - 0.15 × min(|seven-day change| / 100, 1)`, floored at 0.85. A violent TVL swing, up or down, is treated as less proven franchise value than a quieter book of the same size. Missing change is treated as 0, so this factor is 1 when growth is unreported.
+- **Timing.** Whether a token is still plausibly ahead, from the same listing age and the 7-day change. It starts at 0.84 for a brand-new book, rises linearly to 1.08 at 270 days, stays there through 540 days (the usual points-to-TGE window), then eases to 0.76 by 1,460 days. After 730 days, positive 7-day TVL growth (clamped at 40%) can add back up to 0.08, never above the peak. The dashboard labels these ranges early, peak, seasoned, and long-silent.
 
 Every dashboard row shows this recipe next to the board figure, and the page multiplies the published four-decimal factors back to the same whole-dollar implied value as `board.json`.
 
 ## Farm plans
 
-Every row has seven steps, each with a cost and a duration, derived only from the protocol’s category, first chain, TVL, and age: a fresh wallet, a sized qualifying deposit, a second protocol action, a hold window, a risk control, claim hygiene, and a written log plus exit. Capital is $50–$200. Gas notes follow the first chain. No protocol name is special-cased.
+Every row has eight steps, each with a cost and a duration, derived only from the protocol’s category, first chain, TVL, and age: a fresh wallet, a sized qualifying deposit, a second protocol action, a hold window, a risk control, claim hygiene, a written log plus exit, and a written stop if no points or season appears. Capital is $50–$200. Gas notes follow the first chain. Hold length is 14, 21, or 30 days for younger books, and 21 days for books already untokened for two years or more, so the plan does not keep rolling a silent book. No protocol name is special-cased. The board can also sort by implied value per budgeted farm dollar.
 
 ## Run it
 

@@ -2,7 +2,7 @@
  * Token launch radar — entrypoint.
  *
  * Reads a sealed snapshot, scores protocols that still have no recorded token
- * with the iv-comps-2 implied-value model in lib/model.ts, and writes a static
+ * with the iv-comps-3 implied-value model in lib/model.ts, and writes a static
  * dashboard plus a make.fun dossier. Node.js standard library only.
  *
  * Usage (local):
